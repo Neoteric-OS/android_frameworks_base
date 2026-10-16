@@ -113,10 +113,7 @@ constructor(
         }
 
     private suspend fun getNextAlarmTime(): Long =
-        withContext(bgDispatcher) {
-            val nextAlarm = alarmManager.getNextAlarmClock(ActivityManager.getCurrentUser())
-            nextAlarm?.triggerTime ?: 0L
-        }
+        withContext(bgDispatcher) { zenModeController.nextAlarm }
 
     fun updateModeIcon(view: BcSmartspaceDataPlugin.SmartspaceView, zenModeInfo: ZenModeInfo?) {
         applicationScope.launch {
