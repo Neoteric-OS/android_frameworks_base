@@ -36,7 +36,7 @@ constructor(
     val applicationScope: CoroutineScope,
     val bgDispatcher: CoroutineDispatcher,
 ) {
-    lateinit var alarmImage: Drawable
+    val alarmImage: Drawable = context.resources.getDrawable(R.drawable.ic_access_alarms_big, null)
     val smartspaceViews = mutableSetOf<BcSmartspaceDataPlugin.SmartspaceView>()
 
     private val nextAlarmCallback = NextAlarmController.NextAlarmChangeCallback {
