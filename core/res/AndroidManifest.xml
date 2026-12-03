@@ -926,6 +926,9 @@
     <protected-broadcast android:name="com.neoteric.gamespace.action.GAME_START" />
     <protected-broadcast android:name="com.neoteric.gamespace.action.GAME_STOP" />
 
+    <!-- PowerShare -->
+    <protected-broadcast android:name="com.android.server.neoteric.action.POWER_SHARE_CHANGED" />
+
     <!-- ====================================================================== -->
     <!--                          RUNTIME PERMISSIONS                           -->
     <!-- ====================================================================== -->
@@ -7916,6 +7919,11 @@
     <permission android:name="android.permission.BATTERY_STATS"
         android:protectionLevel="signature|privileged|development"
         android:permissionFlags="allowedInPrivateComputeCore" />
+
+    <!-- @hide Allows an application to receive PowerShare state change broadcasts
+         <p>Protection level: normal -->
+    <permission android:name="com.android.neoteric.permission.POWER_SHARE_STATE_CHANGED"
+        android:protectionLevel="normal" />
 
     <!-- @SystemApi @hide Allows an application to collect high-precision PowerMonitor readings
          <p>Protection level: signature|privileged|development
