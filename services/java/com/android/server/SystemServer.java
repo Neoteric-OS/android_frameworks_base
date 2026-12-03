@@ -362,9 +362,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Future;
 
 import com.android.qcomfeatureconfig.QcomLowRamConfig;
-import vendor.qti.applauncher.AppLauncherService;
-
 import vendor.lineage.powershare.IPowerShare;
+import vendor.qti.applauncher.AppLauncherService;
 
 /**
  * Entry point to {@code system_server}.

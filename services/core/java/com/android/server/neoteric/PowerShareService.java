@@ -49,7 +49,6 @@ public class PowerShareService extends SystemService {
     private static final String CHANNEL_ID = "powershare_notification_channel";
     private static final int NOTIFICATION_ID = 1001;
 
-    private final IPowerShare mPowerShare;
     private final Context mContext;
     private final Handler mHandler;
     private final ServiceThread mHandlerThread;
@@ -61,7 +60,6 @@ public class PowerShareService extends SystemService {
 
     public PowerShareService(Context context) {
         super(context);
-        mPowerShare = getPowerShare();
         mContext = context;
         mHandlerThread = new ServiceThread(TAG, Process.THREAD_PRIORITY_DEFAULT, false);
         mHandlerThread.start();
@@ -144,8 +142,9 @@ public class PowerShareService extends SystemService {
 
     private void disablePowerShare() {
         try {
-            if (mPowerShare != null && mPowerShare.isEnabled()) {
-                mPowerShare.setEnabled(false);
+            IPowerShare powerShare = getPowerShare();
+            if (powerShare != null && powerShare.isEnabled()) {
+                powerShare.setEnabled(false);
                 showNotification();
             }
         } catch (RemoteException e) {
@@ -157,7 +156,10 @@ public class PowerShareService extends SystemService {
         @Override
         public boolean isEnabled() {
             try {
-                return mPowerShare.isEnabled();
+                IPowerShare powerShare = getPowerShare();
+                if (powerShare != null) {
+                    return powerShare.isEnabled();
+                }
             } catch (RemoteException e) {
                 e.printStackTrace();
             }
@@ -167,20 +169,28 @@ public class PowerShareService extends SystemService {
         @Override
         public boolean setEnabled(boolean enable) {
             try {
-                boolean currentState = mPowerShare.isEnabled();
-                if (currentState == enable) {
-                    return true;
-                }
-
-                boolean result = mPowerShare.setEnabled(enable);
-                if (result) {
-                    if (enable) {
-                        cancelNotification();
-                    } else {
-                        showNotification();
+                IPowerShare powerShare = getPowerShare();
+                if (powerShare != null) {
+                    boolean currentState = powerShare.isEnabled();
+                    if (currentState == enable) {
+                        return true;
                     }
+
+                    boolean result = powerShare.setEnabled(enable);
+                    if (result) {
+                        if (enable) {
+                            cancelNotification();
+                        } else {
+                            showNotification();
+                        }
+                        // Broadcast state change for UI updates
+                        Intent intent = new Intent(PowerShareManager.ACTION_POWER_SHARE_CHANGED);
+                        intent.putExtra(PowerShareManager.EXTRA_POWER_SHARE_ENABLED, enable);
+                        mContext.sendBroadcastAsUser(intent, UserHandle.ALL,
+                                "com.android.neoteric.permission.POWER_SHARE_STATE_CHANGED");
+                    }
+                    return result;
                 }
-                return result;
             } catch (RemoteException e) {
                 e.printStackTrace();
             }
@@ -190,7 +200,10 @@ public class PowerShareService extends SystemService {
         @Override
         public int getMinBattery() {
             try {
-                return mPowerShare.getMinBattery();
+                IPowerShare powerShare = getPowerShare();
+                if (powerShare != null) {
+                    return powerShare.getMinBattery();
+                }
             } catch (RemoteException e) {
                 e.printStackTrace();
             }
@@ -200,7 +213,10 @@ public class PowerShareService extends SystemService {
         @Override
         public int setMinBattery(int minBattery) {
             try {
-                return mPowerShare.setMinBattery(minBattery);
+                IPowerShare powerShare = getPowerShare();
+                if (powerShare != null) {
+                    return powerShare.setMinBattery(minBattery);
+                }
             } catch (RemoteException e) {
                 e.printStackTrace();
             }
@@ -211,8 +227,14 @@ public class PowerShareService extends SystemService {
     @Override
     public void onStart() {
         Log.v(TAG, "Starting PowerShareService");
-        publishBinderService(Context.POWER_SHARE_SERVICE, mService);
-        publishLocalService(PowerShareService.class, this);
+        // Only publish the binder if vendor HAL is available
+        if (getPowerShare() != null) {
+            publishBinderService(Context.POWER_SHARE_SERVICE, mService);
+            publishLocalService(PowerShareService.class, this);
+            Log.d(TAG, "PowerShare vendor HAL found, service published");
+        } else {
+            Log.w(TAG, "PowerShare vendor HAL not found, service not published");
+        }
     }
 
     @Override

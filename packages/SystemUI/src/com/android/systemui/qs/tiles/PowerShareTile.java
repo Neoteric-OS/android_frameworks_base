@@ -16,14 +16,16 @@
 
 package com.android.systemui.qs.tiles;
 
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.hardware.PowerShareManager;
 import android.os.BatteryManager;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.ServiceManager;
+import android.os.PowerManager;
 import android.service.quicksettings.Tile;
 
 import androidx.annotation.Nullable;
@@ -56,6 +58,25 @@ public class PowerShareTile extends QSTileImpl<BooleanState>
 
     private final PowerShareManager mPowerShareManager;
 
+    private boolean mListening;
+
+    private final BroadcastReceiver mReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            String action = intent.getAction();
+            if (action != null) {
+                if (action.equals(Intent.ACTION_BATTERY_CHANGED) ||
+                        action.equals(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)) {
+                    refreshState();
+                } else if (action.equals(PowerShareManager.ACTION_POWER_SHARE_CHANGED)) {
+                    // Use state from broadcast extra to avoid synchronous IPC
+                    boolean enabled = intent.getBooleanExtra(PowerShareManager.EXTRA_POWER_SHARE_ENABLED, false);
+                    refreshState(enabled ? ARG_SHOW_TRANSIENT_ENABLING : ARG_SHOW_TRANSIENT_DISABLING);
+                }
+            }
+        }
+    };
+
     @Inject
     public PowerShareTile(
             QSHost host,
@@ -84,22 +105,19 @@ public class PowerShareTile extends QSTileImpl<BooleanState>
     }
 
     @Override
-    public void refreshState() {
-        updatePowerShareState();
-
-        super.refreshState();
-    }
-
-    private void updatePowerShareState() {
-        if (!isAvailable()) {
+    public void handleSetListening(boolean listening) {
+        if (mListening == listening) {
             return;
         }
-
-        if (mBatteryController.isPowerSave()) {
-            mPowerShareManager.setEnabled(false);
+        mListening = listening;
+        if (listening) {
+            final IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_BATTERY_CHANGED);
+            filter.addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
+            mContext.registerReceiver(mReceiver, filter);
+        } else {
+            mContext.unregisterReceiver(mReceiver);
         }
-
-        mPowerShareManager.isEnabled();
     }
 
     @Override
@@ -109,18 +127,39 @@ public class PowerShareTile extends QSTileImpl<BooleanState>
 
     @Override
     public BooleanState newTileState() {
-        BooleanState state = new BooleanState();
-        return state;
+        return new BooleanState();
     }
 
     @Override
     public void handleClick(@Nullable Expandable expandable) {
-        boolean powerShareEnabled = mPowerShareManager.isEnabled();
-
-        if (mPowerShareManager.setEnabled(!powerShareEnabled) != powerShareEnabled) {
-            refreshState();
+        if (!isAvailable()) {
+            return;
         }
+
+        // Use current tile state instead of synchronous IPC
+        final boolean powerShareEnabled = mState != null && mState.value;
+        final boolean newState = !powerShareEnabled;
+
+        // Update UI optimistically for immediate feedback
+        refreshState(newState ? ARG_SHOW_TRANSIENT_ENABLING : ARG_SHOW_TRANSIENT_DISABLING);
+
+        // Perform the actual state change in background
+        mHandler.post(() -> {
+            boolean result = mPowerShareManager.setEnabled(newState);
+            if (!result) {
+                // Revert optimistic state on failure
+                mHandler.post(() -> {
+                    if (mState != null) {
+                        refreshState(powerShareEnabled ? ARG_SHOW_TRANSIENT_ENABLING : ARG_SHOW_TRANSIENT_DISABLING);
+                    }
+                });
+            }
+            // Broadcast receiver will trigger refreshState with actual state on success
+        });
     }
+
+    private static final Object ARG_SHOW_TRANSIENT_ENABLING = new Object();
+    private static final Object ARG_SHOW_TRANSIENT_DISABLING = new Object();
 
     @Override
     public Intent getLongClickIntent() {
@@ -135,6 +174,10 @@ public class PowerShareTile extends QSTileImpl<BooleanState>
 
     @Override
     public CharSequence getTileLabel() {
+        if (mBatteryController == null) {
+            return mContext.getString(R.string.quick_settings_powershare_label);
+        }
+
         if (mBatteryController.isPowerSave()) {
             return mContext.getString(R.string.quick_settings_powershare_off_powersave_label);
         } else {
@@ -152,13 +195,24 @@ public class PowerShareTile extends QSTileImpl<BooleanState>
             return;
         }
 
+        boolean powerShareEnabled;
+
+        // Handle optimistic state changes
+        if (arg == ARG_SHOW_TRANSIENT_ENABLING) {
+            powerShareEnabled = true;
+        } else if (arg == ARG_SHOW_TRANSIENT_DISABLING) {
+            powerShareEnabled = false;
+        } else {
+            powerShareEnabled = mPowerShareManager.isEnabled();
+        }
+
         state.icon = ResourceIcon.get(com.android.internal.R.drawable.ic_qs_powershare);
-        state.value = mPowerShareManager.isEnabled();
+        state.value = powerShareEnabled;
         state.label = mContext.getString(R.string.quick_settings_powershare_label);
 
-        if (mBatteryController.isPowerSave() || getBatteryLevel() < getMinBatteryLevel()) {
+        if (mBatteryController != null && (mBatteryController.isPowerSave() || getBatteryLevel() < getMinBatteryLevel())) {
             state.state = Tile.STATE_UNAVAILABLE;
-        } else if (!state.value) {
+        } else if (!powerShareEnabled) {
             state.state = Tile.STATE_INACTIVE;
         } else {
             state.state = Tile.STATE_ACTIVE;
@@ -168,10 +222,6 @@ public class PowerShareTile extends QSTileImpl<BooleanState>
     @Override
     public int getMetricsCategory() {
         return MetricsEvent.NEOTERIC;
-    }
-
-    @Override
-    public void handleSetListening(boolean listening) {
     }
 
     private int getMinBatteryLevel() {

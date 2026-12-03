@@ -7917,6 +7917,11 @@
         android:protectionLevel="signature|privileged|development"
         android:permissionFlags="allowedInPrivateComputeCore" />
 
+    <!-- @hide Allows an application to receive PowerShare state change broadcasts
+         <p>Protection level: normal -->
+    <permission android:name="com.android.neoteric.permission.POWER_SHARE_STATE_CHANGED"
+        android:protectionLevel="normal" />
+
     <!-- @SystemApi @hide Allows an application to collect high-precision PowerMonitor readings
          <p>Protection level: signature|privileged|development
          @FlaggedApi(android.permission.flags.Flags.FLAG_FINE_POWER_MONITOR_PERMISSION) -->
