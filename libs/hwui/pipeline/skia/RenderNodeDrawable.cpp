@@ -329,7 +329,7 @@ void RenderNodeDrawable::drawContent(SkCanvas* canvas) const {
 
             const StretchEffect& stretch = properties.layerProperties().getStretchEffect();
             if (stretch.isEmpty() ||
-                Properties::getStretchEffectBehavior() == StretchEffectBehavior::UniformScale) {
+                Properties::isMatrixStretch()) {
                 // If we don't have any stretch effects, issue the filtered
                 // canvas draw calls to make sure we still punch a hole
                 // with the same canvas transformation + clip into the target
@@ -422,10 +422,13 @@ void RenderNodeDrawable::setViewProperties(const RenderNode* renderNode, SkCanva
             canvas->concat(*properties.getTransformMatrix());
         }
     }
-    if (Properties::getStretchEffectBehavior() == StretchEffectBehavior::UniformScale &&
+    if (Properties::isMatrixStretch() &&
         !ignoreLayer) {
         const StretchEffect& stretch = properties.layerProperties().getStretchEffect();
         if (!stretch.isEmpty()) {
+            if (Properties::getStretchEffectBehavior() == StretchEffectBehavior::Bounce) {
+                canvas->clipRect(SkRect::MakeWH(properties.getWidth(), properties.getHeight()));
+            }
             canvas->concat(
                     stretch.makeLinearStretch(properties.getWidth(), properties.getHeight()));
         }
