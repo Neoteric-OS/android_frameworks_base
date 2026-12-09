@@ -26,6 +26,8 @@ import com.android.compose.animation.scene.content.state.TransitionState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlin.math.abs
 
 internal suspend fun synchronizeMediaState(
     state: MutableSceneTransitionLayoutState,
@@ -43,7 +45,11 @@ internal suspend fun synchronizeMediaState(
             currentTransition = null
         }
 
+        // Filter out tiny floating-point changes that cause unnecessary recompositions
+        // during QS pull-down, while preserving smooth finger-tracking animation.
+        // Threshold of 0.001 (~0.1%) filters noise without affecting perceived smoothness.
         snapshotFlow { expansion() }
+            .distinctUntilChanged { old, new -> abs(old - new) < 0.001f }
             .collectLatest { progress ->
                 when (progress) {
                     0f -> snapTo(from)

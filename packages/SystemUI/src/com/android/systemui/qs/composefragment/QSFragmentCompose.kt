@@ -171,8 +171,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 @SuppressLint("ValidFragment")
 class QSFragmentCompose
@@ -1104,7 +1106,13 @@ private suspend fun synchronizeQsState(
             currentTransition = null
         }
 
-        editMode.combine(expansion, ::Pair).collectLatest { (editMode, progress) ->
+        // Filter out tiny floating-point changes that cause unnecessary recompositions
+        // during QS pull-down, while preserving smooth finger-tracking animation.
+        // Threshold of 0.001 (~0.1%) filters noise without affecting perceived smoothness.
+        editMode.combine(
+            expansion.distinctUntilChanged { old, new -> abs(old - new) < 0.001f },
+            ::Pair
+        ).collectLatest { (editMode, progress) ->
             if (editMode && state.currentScene != SceneKeys.EditMode) {
                 state.setTargetScene(SceneKeys.EditMode, animationScope)?.second?.join()
             } else if (!editMode && state.currentScene == SceneKeys.EditMode) {
