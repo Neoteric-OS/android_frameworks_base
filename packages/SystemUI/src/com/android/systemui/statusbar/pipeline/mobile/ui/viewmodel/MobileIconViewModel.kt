@@ -23,7 +23,6 @@
 package com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel
 
 import android.telephony.TelephonyManager
-import com.android.settingslib.mobile.TelephonyIcons
 import com.android.settingslib.R as settingsLibR
 import com.android.systemui.common.shared.model.ContentDescription
 import com.android.systemui.common.shared.model.Icon
@@ -89,6 +88,7 @@ class MobileIconViewModel(
     airplaneModeInteractor: AirplaneModeInteractor,
     constants: ConnectivityConstants,
     scope: CoroutineScope,
+    callingIcon: Flow<Icon.Resource?>,
 ) : MobileIconViewModelCommon {
     private val cellProvider by lazy {
         CellularIconViewModel(
@@ -97,6 +97,7 @@ class MobileIconViewModel(
             airplaneModeInteractor,
             constants,
             scope,
+            callingIcon,
         )
     }
     private val satelliteProvider by lazy {
@@ -217,6 +218,7 @@ private class CellularIconViewModel(
     airplaneModeInteractor: AirplaneModeInteractor,
     constants: ConnectivityConstants,
     scope: CoroutineScope,
+    callingIcon: Flow<Icon.Resource?>,
 ) : MobileIconViewModelCommon {
     override val isVisible: StateFlow<Boolean> =
         if (!constants.hasDataCapabilities) {
@@ -304,36 +306,25 @@ private class CellularIconViewModel(
                 iconInteractor.networkTypeIconGroup,
                 showNetworkTypeIcon,
                 iconInteractor.networkTypeIconCustomization,
-                iconInteractor.voWifiAvailable,
+                callingIcon,
                 iconInteractor.isInService,
-            ) { networkTypeIconGroup, shouldShow, networkTypeIconCustomization, voWifiAvailable,
-                isInService ->
-                val desc =
-                    if (networkTypeIconGroup.contentDescription != 0)
-                        ContentDescription.Resource(networkTypeIconGroup.contentDescription)
-                    else null
-// QTI_BEGIN: 2023-04-01: Data: SystemUI: Readapt VoWifi icon
-                val icon =
-// QTI_END: 2023-04-01: Data: SystemUI: Readapt VoWifi icon
-                    if (voWifiAvailable) {
-                        Icon.Resource(TelephonyIcons.VOWIFI.dataType, desc)
+            ) { group, shouldShow, customization, calling, inService ->
+                if (CallingService.WIFI.hasIcon(calling?.resId)) return@combine calling
+
+                val showRat =
+                    if (customization.isRatCustomization) {
+                        shouldShowNetworkTypeIcon(customization) && inService
                     } else {
-                        if (networkTypeIconGroup.iconId != 0)
-                            Icon.Resource(networkTypeIconGroup.iconId, desc)
-                        else null
+                        shouldShow
                     }
-                return@combine when {
-                    voWifiAvailable -> icon
-                    networkTypeIconCustomization.isRatCustomization -> {
-                        if (shouldShowNetworkTypeIcon(networkTypeIconCustomization)
-                            && isInService) {
-                            icon
-                        } else {
-                            null
-                        }
-                    }
-                    !shouldShow -> null
-                    else -> icon
+                if (showRat && group.iconId != 0) {
+                    val desc =
+                        group.contentDescription
+                            .takeIf { it != 0 }
+                            ?.let { ContentDescription.Resource(it) }
+                    Icon.Resource(group.iconId, desc)
+                } else {
+                    null
                 }
             }
             .distinctUntilChanged()
@@ -358,26 +349,8 @@ private class CellularIconViewModel(
             )
             .stateIn(scope, SharingStarted.WhileSubscribed(), false)
 
-
     override val volteId =
-        combine (
-                iconInteractor.imsInfo,
-                iconInteractor.showVolteIcon,
-                iconInteractor.isInService,
-        ) { imsInfo, showVolteIcon, isInService ->
-             if (!showVolteIcon) {
-                return@combine 0
-            }
-            val voiceNetworkType = imsInfo.voiceNetworkType
-            val netWorkType = imsInfo.originNetworkType
-            if ((imsInfo.voiceCapable || imsInfo.videoCapable) && imsInfo.imsRegistered) {
-                return@combine R.drawable.ic_volte
-            } else {
-                return@combine 0
-            }
-        }
-        .distinctUntilChanged()
-        .stateIn(scope, SharingStarted.WhileSubscribed(), 0)
+        callingIcon.map { icon -> icon?.resId?.takeIf { CallingService.HD.hasIcon(it) } ?: 0 }
 
     override val showSignalStrengthIcon =
         combine(

@@ -54,6 +54,7 @@ import com.android.systemui.statusbar.pipeline.shared.ConnectivityConstants
 import com.android.systemui.testKosmos
 import com.android.systemui.util.mockito.whenever
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -396,6 +397,7 @@ class ModernStatusBarMobileViewTest : SysuiTestCase() {
                 airplaneModeInteractor,
                 constants,
                 testScope.backgroundScope,
+                callingIcon = flowOf(null),
             )
         viewModel = QsMobileIconViewModel(viewModelCommon)
     }

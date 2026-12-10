@@ -46,6 +46,7 @@ interface StackedMobileIconViewModel : Activatable {
     val secondaryViewModel: MobileIconViewModelCommon? get() = null
     val dualSim: DualSim?
     val contentDescription: String?
+    val callingIcons: List<Icon.Resource> get() = emptyList()
     val networkTypeIcon: Icon.Resource?
     val activityInVisible: Boolean
     val activityOutVisible: Boolean
@@ -138,12 +139,18 @@ constructor(
         .mapLatest { viewModels -> viewModels.lastOrNull() }
         .hydratedStateOf(initialValue = null)
 
+    override val callingIcons: List<Icon.Resource> by
+        flowIfIconIsVisible(mobileIconsViewModel.callingIcons)
+            .map { it?.values?.toList().orEmpty() }
+            .hydratedStateOf(initialValue = emptyList())
+
     override val networkTypeIcon: Icon.Resource? by
         flowIfIconIsVisible(
                 iconViewModelFlow.flatMapLatest { viewModels ->
                     viewModels.firstOrNull()?.networkTypeIcon ?: flowOf(null)
                 }
             )
+            .map { icon -> icon?.takeUnless { CallingService.WIFI.hasIcon(it.resId) } }
             .hydratedStateOf(initialValue = null)
 
     override val activityInVisible: Boolean by
