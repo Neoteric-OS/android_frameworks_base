@@ -1569,6 +1569,7 @@ abstract class MobileConnectionsRepositoryTest<T : MobileConnectionsRepository> 
         val SUB_1 =
             mock<SubscriptionInfo>().also {
                 whenever(it.subscriptionId).thenReturn(SUB_1_ID)
+                whenever(it.simSlotIndex).thenReturn(0)
                 whenever(it.groupUuid).thenReturn(GROUP_1)
                 whenever(it.carrierName).thenReturn(SUB_1_NAME)
                 whenever(it.profileClass).thenReturn(PROFILE_CLASS_UNSET)
@@ -1576,6 +1577,7 @@ abstract class MobileConnectionsRepositoryTest<T : MobileConnectionsRepository> 
         private val MODEL_1 =
             SubscriptionModel(
                 subscriptionId = SUB_1_ID,
+                simSlotIndex = 0,
                 groupUuid = GROUP_1,
                 carrierName = SUB_1_NAME,
                 profileClass = PROFILE_CLASS_UNSET,
@@ -1588,6 +1590,7 @@ abstract class MobileConnectionsRepositoryTest<T : MobileConnectionsRepository> 
         val SUB_2 =
             mock<SubscriptionInfo>().also {
                 whenever(it.subscriptionId).thenReturn(SUB_2_ID)
+                whenever(it.simSlotIndex).thenReturn(1)
                 whenever(it.groupUuid).thenReturn(GROUP_2)
                 whenever(it.carrierName).thenReturn(SUB_2_NAME)
                 whenever(it.profileClass).thenReturn(PROFILE_CLASS_UNSET)
@@ -1595,6 +1598,7 @@ abstract class MobileConnectionsRepositoryTest<T : MobileConnectionsRepository> 
         private val MODEL_2 =
             SubscriptionModel(
                 subscriptionId = SUB_2_ID,
+                simSlotIndex = 1,
                 groupUuid = GROUP_2,
                 carrierName = SUB_2_NAME,
                 profileClass = PROFILE_CLASS_UNSET,
@@ -1634,12 +1638,14 @@ abstract class MobileConnectionsRepositoryTest<T : MobileConnectionsRepository> 
         val SUB_CM =
             mock<SubscriptionInfo>().also {
                 whenever(it.subscriptionId).thenReturn(SUB_CM_ID)
+                whenever(it.simSlotIndex).thenReturn(0)
                 whenever(it.carrierName).thenReturn(SUB_CM_NAME)
                 whenever(it.profileClass).thenReturn(PROFILE_CLASS_UNSET)
             }
         private val MODEL_CM =
             SubscriptionModel(
                 subscriptionId = SUB_CM_ID,
+                simSlotIndex = 0,
                 carrierName = SUB_CM_NAME,
                 profileClass = PROFILE_CLASS_UNSET,
             )

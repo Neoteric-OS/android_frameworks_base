@@ -41,8 +41,6 @@ import com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.LocationBased
 import com.android.systemui.statusbar.pipeline.shared.ui.view.ModernStatusBarView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import com.android.systemui.statusbar.pipeline.shared.ui.binder.ModernStatusBarViewBinding
-import kotlin.math.roundToInt
 
 class ModernStatusBarMobileView(context: Context, attrs: AttributeSet?) :
     ModernStatusBarView(context, attrs) {
@@ -157,13 +155,19 @@ class ModernStatusBarMobileView(context: Context, attrs: AttributeSet?) :
         }
 
         // RAT indicator container
+        val ratMarginEnd =
+            context.resources.getDimensionPixelSize(
+                R.dimen.status_bar_mobile_type_container_margin_end
+            )
         requireViewById<FrameLayout>(R.id.mobile_type_container).apply {
             // marginStart is moved to the outer group
             (layoutParams as MarginLayoutParams).marginStart = 0
-            (layoutParams as MarginLayoutParams).marginEnd =
-                context.resources.getDimensionPixelSize(
-                    R.dimen.status_bar_mobile_type_container_margin_end
-                )
+            (layoutParams as MarginLayoutParams).marginEnd = ratMarginEnd
+        }
+
+        // Keep the VoLTE badge's end spacing in line with the Wi-Fi calling badge.
+        (requireViewById<ImageView>(R.id.mobile_volte).layoutParams as MarginLayoutParams).apply {
+            marginEnd = ratMarginEnd
         }
 
         applyNetworkTypeDimensions()
@@ -175,22 +179,6 @@ class ModernStatusBarMobileView(context: Context, attrs: AttributeSet?) :
                     R.dimen.status_bar_network_traffic_margin_end
                 )
         }
-    }
-
-    override fun initView(slot: String, bindingCreator: () -> ModernStatusBarViewBinding) {
-        super.initView(slot, bindingCreator)
-        // Resize volte icon to make fit into the mobile view
-        val signalSize = context.resources.getDimensionPixelSize(
-                com.android.settingslib.R.dimen.signal_icon_size
-        )
-        val viewportSize = context.resources.getDimensionPixelSize(
-                R.dimen.signal_icon_viewport_size
-        )
-        val volte = requireViewById<ImageView>(R.id.mobile_volte)
-        val lp = volte.layoutParams
-        lp.height = (lp.height * (signalSize / viewportSize.toFloat())).roundToInt()
-        lp.width = (lp.width * (signalSize / viewportSize.toFloat())).roundToInt()
-        volte.layoutParams = lp
     }
 
     companion object {

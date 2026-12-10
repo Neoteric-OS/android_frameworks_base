@@ -19,13 +19,17 @@ package com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel
 import android.platform.test.annotations.DisableFlags
 import android.platform.test.flag.junit.SetFlagsRule
 import android.telephony.SubscriptionManager.PROFILE_CLASS_UNSET
+import android.telephony.ims.stub.ImsRegistrationImplBase.REGISTRATION_TECH_LTE
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
+import com.android.settingslib.mobile.TelephonyIcons
 import com.android.systemui.SysuiTestCase
 import com.android.systemui.log.table.logcatTableLogBuffer
+import com.android.systemui.res.R
 import com.android.systemui.statusbar.phone.StatusBarLocation
 import com.android.systemui.statusbar.pipeline.airplane.domain.interactor.airplaneModeInteractor
 import com.android.systemui.statusbar.pipeline.mobile.StatusBarMobileIconKairos
+import com.android.systemui.statusbar.pipeline.mobile.data.model.MobileIconCustomizationMode
 import com.android.systemui.statusbar.pipeline.mobile.data.model.SubscriptionModel
 import com.android.systemui.statusbar.pipeline.mobile.domain.interactor.FakeMobileIconsInteractor
 import com.android.systemui.statusbar.pipeline.mobile.ui.MobileViewLogger
@@ -89,6 +93,37 @@ class MobileIconsViewModelTest : SysuiTestCase() {
 
         interactor.filteredSubscriptions.value = listOf(SUB_1, SUB_2)
     }
+
+    @Test
+    fun callingIcons_useUnnumberedBadgesWhenOnlyOneSimIsPresent() =
+        testScope.runTest {
+            val first = SUB_1.copy(simSlotIndex = 0)
+            val second = SUB_2.copy(simSlotIndex = 1)
+            interactor.filteredSubscriptions.value = listOf(second)
+            val mobile = interactor.getMobileConnectionInteractorForSubId(second.subscriptionId)
+            val viewModel = underTest.viewModelForSub(second.subscriptionId, StatusBarLocation.HOME)
+            var hdId = 0
+            var networkTypeId: Int? = null
+            viewModel.volteId.onEach { hdId = it }.launchIn(backgroundScope)
+            viewModel.networkTypeIcon.onEach { networkTypeId = it?.resId }.launchIn(backgroundScope)
+
+            mobile.imsInfo.value =
+                MobileIconCustomizationMode(
+                    imsRegistered = true,
+                    imsRegistrationTech = REGISTRATION_TECH_LTE,
+                    voiceCapable = true,
+                )
+            mobile.showVolteIcon.value = true
+            assertThat(hdId).isEqualTo(R.drawable.ic_volte)
+
+            interactor.filteredSubscriptions.value = listOf(first, second)
+            assertThat(hdId).isEqualTo(R.drawable.ic_volte_2)
+            mobile.voWifiAvailable.value = true
+            assertThat(networkTypeId).isEqualTo(R.drawable.ic_vowifi_2)
+
+            interactor.filteredSubscriptions.value = listOf(second)
+            assertThat(networkTypeId).isEqualTo(TelephonyIcons.VOWIFI.dataType)
+        }
 
     @Test
     fun subscriptionIdsFlow_matchesInteractor() =

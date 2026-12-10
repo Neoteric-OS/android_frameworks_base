@@ -21,6 +21,7 @@ import android.platform.test.annotations.DisableFlags
 import android.platform.test.annotations.EnableFlags
 import android.platform.test.flag.junit.SetFlagsRule
 import android.telephony.SubscriptionManager.PROFILE_CLASS_UNSET
+import android.telephony.ims.stub.ImsRegistrationImplBase.REGISTRATION_TECH_LTE
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
 import com.android.systemui.SysuiTestCase
@@ -31,10 +32,12 @@ import com.android.systemui.kosmos.runTest
 import com.android.systemui.kosmos.testScope
 import com.android.systemui.kosmos.useUnconfinedTestDispatcher
 import com.android.systemui.lifecycle.activateIn
+import com.android.systemui.res.R
 import com.android.systemui.statusbar.connectivity.ui.mobileContextProvider
 import com.android.systemui.statusbar.core.NewStatusBarIcons
 import com.android.systemui.statusbar.pipeline.mobile.NewSatelliteIcon
 import com.android.systemui.statusbar.pipeline.mobile.StatusBarMobileIconKairos
+import com.android.systemui.statusbar.pipeline.mobile.data.model.MobileIconCustomizationMode
 import com.android.systemui.statusbar.pipeline.mobile.data.model.SubscriptionModel
 import com.android.systemui.statusbar.pipeline.mobile.domain.interactor.fakeMobileIconsInteractor
 import com.android.systemui.statusbar.pipeline.mobile.domain.model.SignalIconModel
@@ -76,6 +79,48 @@ class StackedMobileIconViewModelTest : SysuiTestCase() {
             fakeMobileIconsInteractor.isStackable.value = true
             whenever(mobileContextProvider.getMobileContextForSub(any(), any())).thenReturn(context)
             underTest.activateIn(testScope)
+        }
+
+    @Test
+    @EnableFlags(NewStatusBarIcons.FLAG_NAME)
+    fun callingIcons_followSimSlotsAndRegistration() =
+        kosmos.runTest {
+            val first = SUB_1.copy(subscriptionId = 42, simSlotIndex = 0)
+            val second = SUB_2.copy(subscriptionId = 27, simSlotIndex = 1)
+            fakeMobileIconsInteractor.filteredSubscriptions.value = listOf(second, first)
+            val sim1 = fakeMobileIconsInteractor.getInteractorForSubId(first.subscriptionId)!!
+            val sim2 = fakeMobileIconsInteractor.getInteractorForSubId(second.subscriptionId)!!
+            fun icons() = underTest.callingIcons.map { it.resId }
+
+            val hd = MobileIconCustomizationMode(
+                imsRegistered = true,
+                imsRegistrationTech = REGISTRATION_TECH_LTE,
+                voiceCapable = true,
+            )
+            sim1.showVolteIcon.value = true
+            sim2.showVolteIcon.value = true
+            sim1.imsInfo.value = hd
+            assertThat(icons()).containsExactly(R.drawable.ic_volte_1)
+            sim2.imsInfo.value = hd
+            assertThat(icons()).containsExactly(R.drawable.ic_volte_both)
+            sim1.showVolteIcon.value = false
+            assertThat(icons()).containsExactly(R.drawable.ic_volte_2)
+            sim1.showVolteIcon.value = true
+            sim1.imsInfo.value = MobileIconCustomizationMode()
+            assertThat(icons()).containsExactly(R.drawable.ic_volte_2)
+
+            sim1.voWifiAvailable.value = true
+            fakeMobileIconsInteractor.activeMobileDataSubscriptionId.value = second.subscriptionId
+            assertThat(icons()).containsExactly(R.drawable.ic_vowifi_1, R.drawable.ic_volte_2)
+            sim2.imsInfo.value = MobileIconCustomizationMode()
+            sim2.voWifiAvailable.value = true
+            assertThat(icons()).containsExactly(R.drawable.ic_vowifi_both)
+            fakeMobileIconsInteractor.activeMobileDataSubscriptionId.value = first.subscriptionId
+            assertThat(underTest.networkTypeIcon).isNull()
+            sim1.voWifiAvailable.value = false
+            assertThat(icons()).containsExactly(R.drawable.ic_vowifi_2)
+            sim2.voWifiAvailable.value = false
+            assertThat(icons()).isEmpty()
         }
 
     @Test

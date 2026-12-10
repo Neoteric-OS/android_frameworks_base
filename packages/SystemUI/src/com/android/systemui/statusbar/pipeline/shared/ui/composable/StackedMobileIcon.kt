@@ -98,6 +98,16 @@ fun StackedMobileIcon(viewModel: StackedMobileIconViewModel, modifier: Modifier 
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier.padding(horizontal = padding),
     ) {
+        for (icon in viewModel.callingIcons) {
+            Image(
+                painter = painterResource(icon.resId),
+                contentDescription = icon.contentDescription?.load(),
+                modifier = Modifier.height(with(LocalDensity.current) { IconHeightSp.toDp() }),
+                colorFilter = ColorFilter.tint(contentColor, BlendMode.SrcIn),
+                contentScale = ContentScale.FillHeight,
+            )
+        }
+
         if (viewModel.activityContainerVisible) {
             ActivityIndicators(
                 isActivityInVisible = viewModel.activityInVisible,

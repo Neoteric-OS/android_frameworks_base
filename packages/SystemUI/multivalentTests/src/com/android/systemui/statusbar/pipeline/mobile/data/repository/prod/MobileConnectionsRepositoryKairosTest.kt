@@ -1240,6 +1240,7 @@ class MobileConnectionsRepositoryKairosTest : SysuiTestCase() {
         private val SUB_1 =
             mock<SubscriptionInfo> {
                 on { subscriptionId } doReturn SUB_1_ID
+                on { simSlotIndex } doReturn 0
                 on { groupUuid } doReturn GROUP_1
                 on { carrierName } doReturn SUB_1_NAME
                 on { profileClass } doReturn PROFILE_CLASS_UNSET
@@ -1247,6 +1248,7 @@ class MobileConnectionsRepositoryKairosTest : SysuiTestCase() {
         private val MODEL_1 =
             SubscriptionModel(
                 subscriptionId = SUB_1_ID,
+                simSlotIndex = 0,
                 groupUuid = GROUP_1,
                 carrierName = SUB_1_NAME,
                 profileClass = PROFILE_CLASS_UNSET,
@@ -1259,6 +1261,7 @@ class MobileConnectionsRepositoryKairosTest : SysuiTestCase() {
         private val SUB_2 =
             mock<SubscriptionInfo> {
                 on { subscriptionId } doReturn SUB_2_ID
+                on { simSlotIndex } doReturn 1
                 on { groupUuid } doReturn GROUP_2
                 on { carrierName } doReturn SUB_2_NAME
                 on { profileClass } doReturn PROFILE_CLASS_UNSET
@@ -1266,6 +1269,7 @@ class MobileConnectionsRepositoryKairosTest : SysuiTestCase() {
         private val MODEL_2 =
             SubscriptionModel(
                 subscriptionId = SUB_2_ID,
+                simSlotIndex = 1,
                 groupUuid = GROUP_2,
                 carrierName = SUB_2_NAME,
                 profileClass = PROFILE_CLASS_UNSET,
@@ -1303,12 +1307,14 @@ class MobileConnectionsRepositoryKairosTest : SysuiTestCase() {
         private val SUB_CM =
             mock<SubscriptionInfo> {
                 on { subscriptionId } doReturn SUB_CM_ID
+                on { simSlotIndex } doReturn 0
                 on { carrierName } doReturn SUB_CM_NAME
                 on { profileClass } doReturn PROFILE_CLASS_UNSET
             }
         private val MODEL_CM =
             SubscriptionModel(
                 subscriptionId = SUB_CM_ID,
+                simSlotIndex = 0,
                 carrierName = SUB_CM_NAME,
                 profileClass = PROFILE_CLASS_UNSET,
             )

@@ -40,6 +40,7 @@ import com.android.systemui.testKosmos
 import com.android.systemui.util.CarrierConfigTracker
 import com.android.systemui.util.mockito.mock
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.test.TestScope
@@ -149,6 +150,7 @@ class LocationBasedMobileIconViewModelTest : SysuiTestCase() {
                 kosmos.airplaneModeInteractor,
                 constants,
                 testScope.backgroundScope,
+                callingIcon = flowOf(null),
             )
 
         homeIcon = HomeMobileIconViewModel(commonImpl, mock())

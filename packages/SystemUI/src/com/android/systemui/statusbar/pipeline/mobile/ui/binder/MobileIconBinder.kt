@@ -29,7 +29,6 @@ import android.view.View.VISIBLE
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.Space
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -49,6 +48,7 @@ import com.android.systemui.statusbar.phone.StatusBarLocation
 import com.android.systemui.statusbar.pipeline.mobile.domain.model.SignalIconModel
 import com.android.systemui.statusbar.pipeline.mobile.ui.MobileViewLogger
 import com.android.systemui.statusbar.pipeline.mobile.ui.view.ModernStatusBarMobileView
+import com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.CallingService
 import com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.LocationBasedMobileViewModel
 import com.android.systemui.statusbar.pipeline.shared.ui.binder.ModernStatusBarViewBinding
 import com.android.systemui.statusbar.pipeline.shared.ui.binder.ModernStatusBarViewVisibilityHelper
@@ -76,7 +76,6 @@ object MobileIconBinder {
         val mobileDrawable = SignalDrawable(view.context)
         val dotView = view.requireViewById<StatusBarIconView>(R.id.status_bar_dot)
         val volteView = view.requireViewById<ImageView>(R.id.mobile_volte)
-        val volteSpace = view.requireViewById<Space>(R.id.mobile_volte_space)
         val networkTraffic = view.requireViewById<NetworkTraffic>(R.id.network_traffic)
         view.isVisible = viewModel.isVisible.value
         iconView.isVisible = true
@@ -191,8 +190,9 @@ object MobileIconBinder {
                                 dataTypeId,
                             )
                             dataTypeId?.let { IconViewBinder.bind(dataTypeId, networkTypeView) }
-                            val isVoWifi = dataTypeId?.resId == TelephonyIcons.VOWIFI.dataType
-                                    || dataTypeId?.resId == TelephonyIcons.VOWIFI_CALLING.dataType
+                            val isVoWifi =
+                                CallingService.WIFI.hasIcon(dataTypeId?.resId) ||
+                                    dataTypeId?.resId == TelephonyIcons.VOWIFI_CALLING.dataType
 
                             if (view is ModernStatusBarMobileView) {
                                 view.updateNetworkTypeDimensions(isVoWifi)
@@ -268,7 +268,6 @@ object MobileIconBinder {
                             if (volteId != 0 &&
                                 viewModel.location != StatusBarLocation.SHADE_CARRIER_GROUP) {
                                 volteView.visibility = VISIBLE
-                                volteSpace.visibility = VISIBLE 
                                 volteView.setImageResource(volteId)
                             } else {
                                 volteView.visibility = GONE
