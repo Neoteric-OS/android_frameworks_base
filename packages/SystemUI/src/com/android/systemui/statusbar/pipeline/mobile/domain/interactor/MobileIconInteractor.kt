@@ -401,15 +401,13 @@ class MobileIconInteractorImpl(
 
     override val imsInfo: StateFlow<MobileIconCustomizationMode> =
         combine(
-            connectionRepository.voiceNetworkType,
-            connectionRepository.originNetworkType,
+            connectionRepository.imsRegistrationTech,
             connectionRepository.voiceCapable,
             connectionRepository.videoCapable,
             connectionRepository.imsRegistered,
-        ) { voiceNetworkType, originNetworkType, voiceCapable, videoCapable, imsRegistered->
+        ) { registrationTech, voiceCapable, videoCapable, imsRegistered ->
             MobileIconCustomizationMode(
-                voiceNetworkType = voiceNetworkType,
-                originNetworkType = originNetworkType,
+                imsRegistrationTech = registrationTech,
                 voiceCapable = voiceCapable,
                 videoCapable = videoCapable,
                 imsRegistered = imsRegistered,

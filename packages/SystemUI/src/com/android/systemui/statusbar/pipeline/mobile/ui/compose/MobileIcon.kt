@@ -67,7 +67,6 @@ fun MobileIcon(state: MobileIconState, modifier: Modifier = Modifier) {
     val iconModel = state.icon
     val contentDescription = state.contentDescription
     val context = LocalContext.current
-    val volteId = state.volteId
     val showSignalStrengthIcon = state.showSignalStrengthIcon
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -97,6 +96,25 @@ private fun MobileIcon(state: MobileIconState, iconModel: SignalIconModel.Cellul
     val activityContainerVisible = state.activityContainerVisible
     val contentColor = LocalContentColor.current
     val spacing = with(LocalDensity.current) { MobileIconDimensions.IconSpacingSp.toDp() }
+
+    val volteId = state.volteId
+    if (volteId != 0) {
+        Image(
+            painter = painterResource(volteId),
+            contentDescription = stringResource(R.string.statusbar_volte_title),
+            modifier =
+                Modifier.height(
+                    with(LocalDensity.current) { MobileIconDimensions.IconHeightSp.toDp() }
+                ),
+            colorFilter = ColorFilter.tint(contentColor, BlendMode.SrcIn),
+            contentScale = ContentScale.FillHeight,
+        )
+        // Match the Wi-Fi calling badge's end spacing. The shared spacer below already
+        // provides the gap to the signal when no other icon follows the badge.
+        if (activityContainerVisible || networkTypeIcon != null) {
+            Spacer(Modifier.width(spacing))
+        }
+    }
 
     if (activityContainerVisible) {
         Column {
@@ -284,5 +302,4 @@ private object MobileIconDimensions {
     val IconSpacingSp = 2.sp
     val RoamingIconHeightSp = 10.sp
     val RoamingIconPaddingTopSp = 1.sp
-    val VolteIconHeightSp = 8.sp
 }
