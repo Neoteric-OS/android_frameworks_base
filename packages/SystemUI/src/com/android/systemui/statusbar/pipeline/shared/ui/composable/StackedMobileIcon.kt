@@ -16,6 +16,9 @@
 
 package com.android.systemui.statusbar.pipeline.shared.ui.composable
 
+import android.view.View
+import android.view.ViewGroup.LayoutParams
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement.spacedBy
@@ -43,9 +46,11 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -54,13 +59,16 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.systemui.Flags
 import com.android.systemui.common.ui.compose.load
 import com.android.systemui.res.R
+import com.android.systemui.statusbar.NetworkTraffic
 import com.android.systemui.statusbar.pipeline.mobile.ui.model.DualSim
 import com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.MobileIconViewModelCommon
 import com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.StackedMobileIconViewModel
+import com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.showsMobileNetworkTraffic
 import com.android.systemui.statusbar.pipeline.shared.ui.composable.StackedMobileIconDimensions.BarBaseHeightFiveBarsSp
 import com.android.systemui.statusbar.pipeline.shared.ui.composable.StackedMobileIconDimensions.BarBaseHeightFourBarsSp
 import com.android.systemui.statusbar.pipeline.shared.ui.composable.StackedMobileIconDimensions.BarsLevelIncrementSp
@@ -92,6 +100,30 @@ import kotlin.math.max
 fun StackedMobileIcon(viewModel: StackedMobileIconViewModel, modifier: Modifier = Modifier) {
     val dualSim = viewModel.dualSim ?: return
 
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        if (viewModel.networkTypeIcon.showsMobileNetworkTraffic()) {
+            val tint = LocalContentColor.current.toArgb()
+            val spacing = dimensionResource(R.dimen.status_bar_network_traffic_margin_end)
+            val endPadding = with(LocalDensity.current) { spacing.roundToPx() }
+            AndroidView(
+                factory = { context ->
+                    NetworkTraffic(context).apply {
+                        layoutParams = LayoutParams(WRAP_CONTENT, WRAP_CONTENT)
+                        visibility = View.GONE
+                    }
+                },
+                update = { traffic ->
+                    traffic.setTint(tint)
+                    traffic.setPaddingRelative(0, 0, endPadding, 0)
+                },
+            )
+        }
+        StackedMobileIndicators(viewModel, dualSim)
+    }
+}
+
+@Composable
+private fun StackedMobileIndicators(viewModel: StackedMobileIconViewModel, dualSim: DualSim) {
     val contentColor = LocalContentColor.current
     // The refreshed status bar container supplies the spacing between icon groups, just like it
     // does for the non-stacked legacy mobile views, so the row itself needs no outer padding.
@@ -107,7 +139,7 @@ fun StackedMobileIcon(viewModel: StackedMobileIconViewModel, modifier: Modifier 
     Row(
         horizontalArrangement = horizontalArrangement,
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.padding(horizontal = padding),
+        modifier = Modifier.padding(horizontal = padding),
     ) {
         for (icon in viewModel.callingIcons) {
             Image(
