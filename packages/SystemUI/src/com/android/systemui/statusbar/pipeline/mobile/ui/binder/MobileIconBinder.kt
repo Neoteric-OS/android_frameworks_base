@@ -34,7 +34,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.android.app.tracing.coroutines.launchTraced as launch
-import com.android.settingslib.mobile.TelephonyIcons
 import com.android.settingslib.graph.SignalDrawable
 import com.android.systemui.common.ui.binder.IconViewBinder
 import com.android.systemui.lifecycle.repeatWhenAttached
@@ -47,8 +46,8 @@ import com.android.systemui.statusbar.core.NewStatusBarIcons
 import com.android.systemui.statusbar.phone.StatusBarLocation
 import com.android.systemui.statusbar.pipeline.mobile.domain.model.SignalIconModel
 import com.android.systemui.statusbar.pipeline.mobile.ui.MobileViewLogger
-import com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.CallingService
 import com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.LocationBasedMobileViewModel
+import com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.showsMobileNetworkTraffic
 import com.android.systemui.statusbar.pipeline.shared.ui.binder.ModernStatusBarViewBinding
 import com.android.systemui.statusbar.pipeline.shared.ui.binder.ModernStatusBarViewVisibilityHelper
 import com.android.systemui.util.kotlin.pairwiseBy
@@ -189,10 +188,6 @@ object MobileIconBinder {
                                 dataTypeId,
                             )
                             dataTypeId?.let { IconViewBinder.bind(dataTypeId, networkTypeView) }
-                            val isVoWifi =
-                                CallingService.WIFI.hasIcon(dataTypeId?.resId) ||
-                                    dataTypeId?.resId == TelephonyIcons.VOWIFI_CALLING.dataType
-
                             val shouldShowNetworkType =
                                 dataTypeId != null &&
                                 viewModel.location != StatusBarLocation.SHADE_CARRIER_GROUP
@@ -202,7 +197,8 @@ object MobileIconBinder {
                                 if (shouldShowNetworkType) VISIBLE else GONE
 
                             networkTraffic.setAllowedVisible(
-                                shouldShowNetworkType && !isVoWifi)
+                                shouldShowNetworkType && dataTypeId.showsMobileNetworkTraffic()
+                            )
 
                             if (prevVis != networkTypeContainer.visibility) {
                                 view.requestLayout()

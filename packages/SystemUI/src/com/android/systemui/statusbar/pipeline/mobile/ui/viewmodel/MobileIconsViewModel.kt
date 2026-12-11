@@ -254,6 +254,11 @@ internal enum class CallingService(
     fun hasIcon(id: Int?): Boolean = id == sim1 || id == sim2 || id == both || id == generic
 }
 
+internal fun Icon.Resource?.showsMobileNetworkTraffic(): Boolean =
+    this != null &&
+        !CallingService.WIFI.hasIcon(resId) &&
+        resId != TelephonyIcons.VOWIFI_CALLING.dataType
+
 private fun callingIconsBySubscription(
     calls: List<Pair<SubscriptionModel, CallingService?>>
 ): Map<Int, Icon.Resource> = buildMap {
