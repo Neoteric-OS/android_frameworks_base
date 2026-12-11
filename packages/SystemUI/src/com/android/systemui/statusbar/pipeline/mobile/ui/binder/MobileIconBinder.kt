@@ -47,7 +47,6 @@ import com.android.systemui.statusbar.core.NewStatusBarIcons
 import com.android.systemui.statusbar.phone.StatusBarLocation
 import com.android.systemui.statusbar.pipeline.mobile.domain.model.SignalIconModel
 import com.android.systemui.statusbar.pipeline.mobile.ui.MobileViewLogger
-import com.android.systemui.statusbar.pipeline.mobile.ui.view.ModernStatusBarMobileView
 import com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.CallingService
 import com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.LocationBasedMobileViewModel
 import com.android.systemui.statusbar.pipeline.shared.ui.binder.ModernStatusBarViewBinding
@@ -193,10 +192,6 @@ object MobileIconBinder {
                             val isVoWifi =
                                 CallingService.WIFI.hasIcon(dataTypeId?.resId) ||
                                     dataTypeId?.resId == TelephonyIcons.VOWIFI_CALLING.dataType
-
-                            if (view is ModernStatusBarMobileView) {
-                                view.updateNetworkTypeDimensions(isVoWifi)
-                            }
 
                             val shouldShowNetworkType =
                                 dataTypeId != null &&
