@@ -864,6 +864,35 @@ public class LightsServiceTest {
 
     @Test
     @EnableFlags({Flags.FLAG_ENABLE_LIGHT_ANIMATIONS})
+    public void testControlLights_blackStateReplacesEffect() throws Exception {
+        LightsService service = new LightsService(mContext, () -> mHal, mServiceThread.getLooper());
+        LightsManager manager = new SystemLightsManager(mContext, service.mManagerService);
+        Light light = manager.getLights().get(1);
+
+        MultiLightEffect effect = new MultiLightEffect.Builder()
+                .addLightSequence(
+                        light, new ColorSequence.Builder().addControlPoint(100, BLUE).build())
+                .build();
+
+        ArgumentCaptor<HwLightState> stateCaptor =
+                ArgumentCaptor.forClass(HwLightState.class);
+
+        try (LightsManager.LightsSession session = manager.openSession()) {
+            session.requestLights(new LightsRequest.Builder().setEffect(effect).build());
+            assertThat(manager.getLightState(light).getColor()).isEqualTo(BLACK);
+
+            // A static state in the color an effect leaves cached must still reach the hal, or
+            // an endless effect keeps playing after it is stopped.
+            session.requestLights(new LightsRequest.Builder().addLight(
+                    light, new LightState.Builder().setColor(BLACK).build()).build());
+
+            verify(mHal).setLightState(eq(light.getId()), stateCaptor.capture());
+            assertThat(stateCaptor.getValue().color).isEqualTo(BLACK);
+        }
+    }
+
+    @Test
+    @EnableFlags({Flags.FLAG_ENABLE_LIGHT_ANIMATIONS})
     public void testControlLights_effectRequest_scheduleAContinuation() throws Exception {
         InOrder inOrder = inOrder(mHal);
         LightsService service = new LightsService(mContext, () -> mHal, mServiceThread.getLooper());
