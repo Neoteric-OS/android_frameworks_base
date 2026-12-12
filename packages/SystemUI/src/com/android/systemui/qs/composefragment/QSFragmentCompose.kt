@@ -755,7 +755,9 @@ constructor(
                                 behavior = viewModel.qqsMediaUiBehavior,
                                 visible = isListening,
                                 location = Media.Location.SHADE,
-                                expansion = { viewModel.expansionState.progress },
+                                expansion = remember(viewModel) {
+                                    { viewModel.expansionState.progress }
+                                },
                             )
                         }
                     }
