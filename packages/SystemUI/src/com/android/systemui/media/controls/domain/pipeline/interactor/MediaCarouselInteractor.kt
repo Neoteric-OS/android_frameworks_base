@@ -79,7 +79,7 @@ constructor(
             .map { entries -> entries.any { it.value.active } }
             .stateIn(
                 scope = applicationScope,
-                started = SharingStarted.WhileSubscribed(),
+                started = SharingStarted.Eagerly,
                 initialValue = false,
             )
 
@@ -89,7 +89,7 @@ constructor(
             .map { entries -> entries.isNotEmpty() }
             .stateIn(
                 scope = applicationScope,
-                started = SharingStarted.WhileSubscribed(),
+                started = SharingStarted.Eagerly,
                 initialValue = false,
             )
 
