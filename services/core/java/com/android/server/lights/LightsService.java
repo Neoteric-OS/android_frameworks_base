@@ -652,6 +652,14 @@ public class LightsService extends SystemService {
 
             if (!mConfiguration.isDynamic()) {
                 LightState state = mConfiguration.getState();
+
+                // An effect leaves the cached color at Color.BLACK to tell it apart from the '0'
+                // of a light that is off. A static state in that same color would match the cache
+                // and never reach the hal, leaving its effect playing.
+                if (previousConfig != null && previousConfig.isDynamic()) {
+                    mInitialized = false;
+                }
+
                 int[] frameColors = state.getFrameColors();
                 if (frameColors != null) {
                     setFrameColors(state.getColor(), frameColors);
