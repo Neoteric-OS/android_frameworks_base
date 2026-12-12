@@ -17,9 +17,10 @@
 package com.android.systemui.media.remedia.ui.compose
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import com.android.compose.animation.scene.MutableSceneTransitionLayoutState
 import com.android.compose.animation.scene.SceneKey
 import com.android.compose.animation.scene.content.state.TransitionState
@@ -38,44 +39,53 @@ internal suspend fun synchronizeMediaState(
 
         var currentTransition: ExpansionTransition? = null
 
-        fun snapTo(scene: SceneKey) {
-            state.snapTo(scene)
-            currentTransition = null
-        }
-
-        snapshotFlow { expansion() }
-            .collectLatest { progress ->
-                when (progress) {
-                    0f -> snapTo(from)
-                    1f -> snapTo(to)
-                    else -> {
-                        val transition = currentTransition
-                        if (transition != null) {
-                            transition.progress = progress
-                            return@collectLatest
-                        }
-
-                        val newTransition =
-                            ExpansionTransition(progress, from, to).also { currentTransition = it }
-                        state.startTransitionImmediately(
-                            animationScope = animationScope,
-                            transition = newTransition,
-                        )
-                    }
-                }
+        // Let layout read continuous progress directly. The collector only manages the
+        // lifetime of a transition as expansion enters or leaves an endpoint.
+        fun endpoint(): SceneKey? =
+            when (expansion()) {
+                0f -> from
+                1f -> to
+                else -> null
             }
+
+        snapshotFlow { endpoint() }.collectLatest { scene ->
+            val transition = currentTransition
+            if (scene == null) {
+                if (transition == null) {
+                    val next = ExpansionTransition(expansion, from, to)
+                    currentTransition = next
+                    state.startTransitionImmediately(animationScope, next)
+                }
+            } else if (transition != null) {
+                // Progress already shows the endpoint. Let QS settle before disposing the
+                // outgoing card scene. A reversal keeps the same transition alive.
+                withFrameNanos {}
+                if (endpoint() == scene) {
+                    transition.finishAt(scene)
+                    currentTransition = null
+                }
+            } else if (!state.transitionState.isIdle(scene)) {
+                state.snapTo(scene)
+            }
+        }
     }
 }
 
-internal class ExpansionTransition(
-    currentProgress: Float,
-    private val from: SceneKey,
+private class ExpansionTransition(
+    private val expansion: () -> Float,
+    from: SceneKey,
     to: SceneKey,
 ) : TransitionState.Transition.ChangeScene(fromScene = from, toScene = to) {
-    override val currentScene: SceneKey
-        get() = from
+    override var currentScene: SceneKey by mutableStateOf(from)
+        private set
 
-    override var progress: Float by mutableFloatStateOf(currentProgress)
+    override val progress: Float
+        get() =
+            if (finishCompletable.isCompleted) {
+                if (currentScene == toScene) 1f else 0f
+            } else {
+                expansion()
+            }
 
     override val progressVelocity: Float
         get() = 0f
@@ -89,8 +99,12 @@ internal class ExpansionTransition(
     private val finishCompletable = CompletableDeferred<Unit>()
 
     override suspend fun run() {
-        // This transition runs until it is interrupted by another one.
         finishCompletable.await()
+    }
+
+    fun finishAt(scene: SceneKey) {
+        currentScene = scene
+        finishCompletable.complete(Unit)
     }
 
     override fun freezeAndAnimateToCurrentState() {

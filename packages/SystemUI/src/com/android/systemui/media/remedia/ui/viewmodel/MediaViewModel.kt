@@ -157,12 +157,13 @@ constructor(
 
                             return if (session.canShowSeekbar) {
                                 MediaNavigationViewModel.Showing(
-                                    progress =
+                                    progress = {
                                         if (!isCurrentSessionAndScrubbing) {
                                             session.positionMs.toFloat() / session.durationMs
                                         } else {
                                             seekProgress
-                                        },
+                                        }
+                                    },
                                     left = session.leftAction.toSecondaryActionViewModel(session),
                                     right = session.rightAction.toSecondaryActionViewModel(session),
                                     isSquiggly =
@@ -173,21 +174,23 @@ constructor(
                                         if (session.canBeScrubbed) onScrubChange else null,
                                     onScrubFinished =
                                         if (session.canBeScrubbed) onScrubFinished else null,
-                                    contentDescription =
+                                    contentDescription = {
                                         context.getString(
                                             R.string.controls_media_seekbar_description,
                                             formatTimeContentDescription(session.positionMs),
                                             formatTimeContentDescription(session.durationMs),
-                                        ),
-                                    progressText =
+                                        )
+                                    },
+                                    progressText = {
                                         if (isCurrentSessionAndScrubbing) {
                                             formatTimeLabel(
                                                 (seekProgress * session.durationMs).toLong()
                                             )
                                         } else {
                                             formatTimeLabel(session.positionMs)
-                                        },
-                                    durationText = formatTimeLabel(session.durationMs),
+                                        }
+                                    },
+                                    durationText = { formatTimeLabel(session.durationMs) },
                                 )
                             } else {
                                 MediaNavigationViewModel.Hidden(

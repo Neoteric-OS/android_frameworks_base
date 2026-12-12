@@ -454,9 +454,13 @@ private fun Card(
             null
         }
 
-    // Each time the presentation style changes, animate to the corresponding scene.
-    LaunchedEffect(cardStyle) {
-        stlState.setTargetScene(targetScene = cardStyle.toScene(), animationScope = this)
+    val currentExpansion by rememberUpdatedState(expansion)
+    LaunchedEffect(stlState, cardStyle) {
+        if (cardStyle == MediaPresentationStyle.Compressed) {
+            synchronizeMediaState(stlState, expansion = { currentExpansion() })
+        } else {
+            stlState.setTargetScene(targetScene = cardStyle.toScene(), animationScope = this)
+        }
     }
 
     CompositionLocalProvider(LocalMediaTouchRippleController provides rippleController) {
@@ -555,22 +559,6 @@ private fun Card(
                             }
                             Spacer(modifier = modifier.then(thumbnailModifier))
                         }
-                    }
-                }
-            }
-
-            LaunchedEffect(cardStyle) {
-                launch {
-                    if (
-                        cardStyle != MediaPresentationStyle.Thumbnail &&
-                            carouselStyle == MediaPresentationStyle.Compressed
-                    ) {
-                        synchronizeMediaState(
-                            stlState,
-                            expansion,
-                            Media.Scenes.Compressed,
-                            Media.Scenes.Default,
-                        )
                     }
                 }
             }
@@ -1189,7 +1177,7 @@ private fun ContentScope.Navigation(
                 modifier = modifier,
             ) {
                 if (viewModel.isScrubbing) {
-                    TimestampText(viewModel.progressText)
+                    TimestampText(viewModel.progressText())
                 } else if (
                     !isLeftActionVisible || viewModel.left is MediaSecondaryActionViewModel.None
                 ) {
@@ -1228,7 +1216,7 @@ private fun ContentScope.Navigation(
                             }
                         var isDrag by remember { mutableStateOf(false) }
                         var isDragStartedOnThumb by remember { mutableStateOf(false) }
-                        val progress = viewModel.progress
+                        val progress = viewModel.progress()
                         val currentProgress by rememberUpdatedState(progress)
                         Slider(
                             interactionSource = interactionSource,
@@ -1271,7 +1259,7 @@ private fun ContentScope.Navigation(
                             },
                             modifier =
                                 Modifier.fillMaxWidth()
-                                    .semantics { stateDescription = viewModel.contentDescription }
+                                    .semantics { stateDescription = viewModel.contentDescription() }
                                     .pointerInput(Unit) {
                                         // Track and report the drag delta to the view-model so it
                                         // can decide whether to accept the next
@@ -1330,7 +1318,7 @@ private fun ContentScope.Navigation(
                 }
 
                 if (viewModel.isScrubbing) {
-                    TimestampText(viewModel.durationText)
+                    TimestampText(viewModel.durationText())
                 } else if (
                     !isRightActionVisible || viewModel.right is MediaSecondaryActionViewModel.None
                 ) {

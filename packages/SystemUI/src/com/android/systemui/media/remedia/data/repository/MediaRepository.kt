@@ -296,7 +296,9 @@ constructor(
                             token?.let { mediaControllerFactory.create(applicationContext, it) }
                         }
                     }
-                val mediaModel = toDataModel(controller, currentModel)
+                val (mediaModel, position) = loadMediaModel(controller, currentModel)
+                // Publish the playhead with the loaded metadata, back on the caller's dispatcher.
+                mediaModel.playbackPositionMs.longValue = position
                 sortedMap[sortKey] = mediaModel
 
                 // Only setup controller when needed a new one.
@@ -304,26 +306,16 @@ constructor(
                     controller?.let { setupControllerLocked(mediaModel.instanceId, it) }
                 }
 
-                var isNewToCurrentMedia = true
-                val currentList = mutableListOf<MediaDataModel>().apply { addAll(currentMedia) }
-                currentList.forEachIndexed { index, mediaDataModel ->
-                    if (mediaDataModel.instanceId == data.instanceId) {
-                        // When loading an update for an existing media control.
-                        isNewToCurrentMedia = false
-                        if (mediaDataModel != mediaModel) {
-                            // Update media model if changed.
-                            currentList[index] = mediaModel
-                        }
+                val index = currentMedia.indexOfFirst { it.instanceId == data.instanceId }
+                if (index >= 0) {
+                    if (currentMedia[index] != mediaModel) {
+                        currentMedia[index] = mediaModel
                     }
-                }
-                currentMedia.clear()
-                if (isNewToCurrentMedia && active) {
-                    // New media added is at the top of the current media given its priority.
-                    // Media carousel should show the first card in the current media list.
+                } else if (active) {
+                    // Only a new active session resets the visible order and selection.
                     shouldScrollToFirst = true
+                    currentMedia.clear()
                     currentMedia.addAll(sortedMap.values.toList())
-                } else {
-                    currentMedia.addAll(currentList)
                 }
 
                 sortedMedia = sortedMap
@@ -341,10 +333,10 @@ constructor(
         clearControllerStateLocked(data.instanceId)
     }
 
-    private suspend fun MediaData.toDataModel(
+    private suspend fun MediaData.loadMediaModel(
         controller: MediaController?,
         previous: MediaDataModel?,
-    ): MediaDataModel {
+    ): Pair<MediaDataModel, Long> {
         // Stay on backgroundDispatcher for both initial load and updates to avoid an extra
         // coroutine yield that could cause a frame without artwork. The comparison with
         // previous.sourceAppIcon/sourceArtwork naturally handles both cases (no previous = load).
@@ -405,7 +397,9 @@ constructor(
                         else -> MediaSessionState.Paused
                     },
                 durationMs = duration,
-                playbackPositionMs = mutableLongStateOf(position),
+                playbackPositionMs =
+                    previous?.takeIf { it.token == token }?.playbackPositionMs
+                        ?: mutableLongStateOf(position),
                 canShowSeekbar = canShowSeekbar(currentPlaybackState, metadata),
                 canBeScrubbed = isSeekAvailable(currentPlaybackState),
                 canBeDismissed = isClearable,
@@ -419,7 +413,7 @@ constructor(
                     canBeRemoved() &&
                         !useMediaResumption(applicationContext) &&
                         visualStabilityProvider.isReorderingAllowed,
-            )
+            ) to position
         }
     }
 

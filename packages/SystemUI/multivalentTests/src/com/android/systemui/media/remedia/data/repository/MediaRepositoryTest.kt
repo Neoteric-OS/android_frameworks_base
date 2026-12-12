@@ -216,6 +216,30 @@ class MediaRepositoryTest : SysuiTestCase() {
         }
 
     @Test
+    fun refreshExistingMedia_keepsOrderAndReusesUnchangedEntries() =
+        testScope.runTest {
+            val local = createMediaData("local", true, LOCAL, false, InstanceId.fakeInstanceId(1))
+            val remote =
+                createMediaData("remote", true, REMOTE, false, InstanceId.fakeInstanceId(2))
+            addCurrentUserMediaEntry(local)
+            addCurrentUserMediaEntry(remote)
+            underTest.resetScrollToFirst()
+            val initial = underTest.currentMedia.toList()
+
+            addCurrentUserMediaEntry(local)
+            assertThat(underTest.currentMedia.toList()).isSameInstanceAs(initial)
+
+            addCurrentUserMediaEntry(local.copy(song = "New song"))
+            val updated = underTest.currentMedia.toList()
+            assertThat(updated.map { it.instanceId })
+                .containsExactly(local.instanceId, remote.instanceId)
+                .inOrder()
+            assertThat(updated.first().title).isEqualTo("New song")
+            assertThat(updated.last()).isSameInstanceAs(initial.last())
+            assertThat(underTest.shouldScrollToFirst).isFalse()
+        }
+
+    @Test
     fun switchMediaControlsPlaying() =
         testScope.runTest {
             val playingInstanceId1 = InstanceId.fakeInstanceId(123)

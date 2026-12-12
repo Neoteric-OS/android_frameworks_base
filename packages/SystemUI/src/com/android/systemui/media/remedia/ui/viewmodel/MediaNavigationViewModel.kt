@@ -16,7 +16,6 @@
 
 package com.android.systemui.media.remedia.ui.viewmodel
 
-import androidx.annotation.FloatRange
 import androidx.compose.ui.geometry.Offset
 
 /**
@@ -32,7 +31,7 @@ sealed interface MediaNavigationViewModel {
     /** The seek bar should be showing. */
     data class Showing(
         /** The progress to show on the seek bar, between `0` and `1`. */
-        @FloatRange(from = 0.0, to = 1.0) val progress: Float,
+        val progress: () -> Float,
         override val left: MediaSecondaryActionViewModel,
         override val right: MediaSecondaryActionViewModel,
 
@@ -58,11 +57,11 @@ sealed interface MediaNavigationViewModel {
          */
         val onScrubFinished: ((delta: Offset, isVelocityValid: Boolean) -> Unit)?,
         /** Accessibility string to attach to the seekbar UI element. */
-        val contentDescription: String,
+        val contentDescription: () -> String,
         /** User-facing string for the media duration */
-        val durationText: String,
+        val durationText: () -> String,
         /** User-facing string for the media progress time */
-        val progressText: String,
+        val progressText: () -> String,
     ) : MediaNavigationViewModel
 
     /** The seek bar should be hidden. */
