@@ -1154,11 +1154,18 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
             return 0.0f;
         }
         return Math.min(
-                1f, (mExpansionHeight - mMinExpansionHeight) / (mMaxExpansionHeight
-                        - mMinExpansionHeight));
+                1f, Math.max(0f, (mExpansionHeight - mMinExpansionHeight)
+                        / (mMaxExpansionHeight - mMinExpansionHeight)));
     }
 
     void updateMinHeight() {
+        // Don't update min expansion height while QS is actively being expanded or animated.
+        // Changing mMinExpansionHeight mid-open shifts computeExpansionFraction(), jerking the
+        // panel position. This matters when media appears/disappears while QS is open, changing
+        // qqsHeight mid-open.
+        if (isTracking() || isExpansionAnimating()) {
+            return;
+        }
         float previousMin = mMinExpansionHeight;
         if (mBarState == KEYGUARD || mSplitShadeEnabled) {
             mMinExpansionHeight = 0;
