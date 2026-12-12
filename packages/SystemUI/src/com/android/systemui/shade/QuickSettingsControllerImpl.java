@@ -1165,7 +1165,12 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
         } else {
             mMinExpansionHeight = mQs.getQsMinExpansionHeight();
         }
-        if (mExpansionHeight == previousMin) {
+        // Only sync mExpansionHeight to the new min when QS is fully closed. When QS is open
+        // (including at min height), changing mExpansionHeight here would jerk the panel
+        // immediately without animation - for example when media is force-stopped while QS is
+        // open and the QQS media card disappears, shrinking qqsHeight mid-open. The panel height
+        // is managed by setExpansionHeight() which clamps to mMinExpansionHeight as needed.
+        if (mExpansionHeight == previousMin && mExpansionHeight == 0) {
             mExpansionHeight = mMinExpansionHeight;
         }
     }
