@@ -640,8 +640,16 @@ constructor(
                         collapsedMediaVisibilityChangedListener.value?.accept(
                             viewModel.qqsMediaVisible
                         )
+                        // Media visibility changed - force fire height change so the panel
+                        // adjusts immediately when media first appears or disappears.
+                        lastQqsHeight = -1
                     }
-                    if (lastQqsHeight != viewModel.qqsHeight) {
+                    // Only fire height change notifications when QS is settled (squishiness == 1f).
+                    // During QS open/close animation (squishiness < 1f), qqsHeight changes every
+                    // frame via approachLayout, which would otherwise fire onQqsHeightChanged()
+                    // every frame and cause notification repositioning lag.
+                    if (viewModel.squishinessFraction == 1f
+                            && lastQqsHeight != viewModel.qqsHeight) {
                         lastQqsHeight = viewModel.qqsHeight
                         qqsHeightListener.value?.onQqsHeightChanged()
                     }
