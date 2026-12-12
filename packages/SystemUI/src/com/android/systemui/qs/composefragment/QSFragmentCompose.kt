@@ -641,15 +641,17 @@ constructor(
                             viewModel.qqsMediaVisible
                         )
                         // Media visibility changed - force fire height change so the panel
-                        // adjusts immediately when media first appears or disappears.
-                        lastQqsHeight = -1
-                    }
-                    // Only fire height change notifications when QS is settled (squishiness == 1f).
-                    // During QS open/close animation (squishiness < 1f), qqsHeight changes every
-                    // frame via approachLayout, which would otherwise fire onQqsHeightChanged()
-                    // every frame and cause notification repositioning lag.
-                    if (viewModel.squishinessFraction == 1f
+                        // adjusts immediately when media first appears or disappears, even
+                        // while QS is still animating open.
+                        lastQqsHeight = viewModel.qqsHeight
+                        qqsHeightListener.value?.onQqsHeightChanged()
+                    } else if (viewModel.squishinessFraction == 1f
                             && lastQqsHeight != viewModel.qqsHeight) {
+                        // Only fire height change notifications when QS is settled (squishiness
+                        // == 1f). During QS open/close animation (squishiness < 1f), qqsHeight
+                        // changes every frame via approachLayout, which would otherwise fire
+                        // onQqsHeightChanged() every frame and cause notification repositioning
+                        // lag.
                         lastQqsHeight = viewModel.qqsHeight
                         qqsHeightListener.value?.onQqsHeightChanged()
                     }
@@ -894,7 +896,9 @@ constructor(
                                         behavior = viewModel.qsMediaUiBehavior,
                                         visible = isListening,
                                         location = Media.Location.QS,
-                                        expansion = { viewModel.expansionState.progress },
+                                        expansion = remember(viewModel) {
+                                            { viewModel.expansionState.progress }
+                                        },
                                     )
                                 }
                             }
