@@ -267,6 +267,7 @@ fun DigitButton(
     scaling: () -> Float,
     isAnimationEnabled: Boolean,
     backgroundColor: Color,
+    foregroundColor: Color = colorResource(PinBouncerConstants.Color.digit),
     appear: () -> Float = { 1f },
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -285,7 +286,7 @@ fun DigitButton(
         onClicked = { onClicked(digit) },
         isEnabled = isInputEnabled,
         backgroundColor = backgroundColor,
-        foregroundColor = colorResource(PinBouncerConstants.Color.digit),
+        foregroundColor = foregroundColor,
         isAnimationEnabled = isAnimationEnabled,
         onPointerDown = onPointerDown,
         modifier =
@@ -317,12 +318,11 @@ fun ActionButton(
     appearance: ActionButtonAppearance,
     scaling: () -> Float,
     backgroundColor: Color,
+    foregroundColor: Color = colorResource(PinBouncerConstants.Color.action),
     appear: () -> Float = { 1f },
 ) {
     val isHidden = appearance == ActionButtonAppearance.Hidden
     val hiddenAlpha by animateFloatAsState(if (isHidden) 0f else 1f, label = "Action button alpha")
-
-    val foregroundColor = colorResource(PinBouncerConstants.Color.action)
 
     val backgroundColorOrTransparentWhenHidden =
         when (appearance) {
