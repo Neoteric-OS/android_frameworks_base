@@ -18,7 +18,6 @@
 package com.android.systemui.keyguard.ui.viewmodel
 
 import android.content.Context
-import com.android.settingslib.Utils
 import com.android.systemui.Flags.enableLockscreenBlur
 import com.android.systemui.common.shared.colors.SurfaceEffectColors
 import com.android.systemui.common.ui.domain.interactor.ConfigurationInteractor
@@ -82,20 +81,8 @@ constructor(
             if (useBackground) {
                 if (!enableLockscreenBlur()) {
                     configurationInteractor.onAnyConfigurationChange
-                        .map {
-                            Utils.getColorAttrDefaultColor(
-                                context,
-                                com.android.internal.R.attr.colorSurface,
-                            )
-                        }
-                        .onStart {
-                            emit(
-                                Utils.getColorAttrDefaultColor(
-                                    context,
-                                    com.android.internal.R.attr.colorSurface,
-                                )
-                            )
-                        }
+                        .map { getBackgroundColor() }
+                        .onStart { emit(getBackgroundColor()) }
                 } else {
                     configurationInteractor.onAnyConfigurationChange.combine(
                         windowRootViewBlurInteractor.isBlurCurrentlySupported
@@ -103,10 +90,7 @@ constructor(
                         if (isSupported) {
                             SurfaceEffectColors.surfaceEffect1(context)
                         } else {
-                            Utils.getColorAttrDefaultColor(
-                                context,
-                                com.android.internal.R.attr.colorSurface,
-                            )
+                            getBackgroundColor()
                         }
                     }
                 }
@@ -114,6 +98,12 @@ constructor(
                 flowOf(0)
             }
         }
+
+    // Same background as the keyguard quick affordances when blur isn't available.
+    // See KeyguardQuickAffordanceViewBinder.getBackgroundTintList().
+    private fun getBackgroundColor(): Int =
+        context.getColor(com.android.internal.R.color.materialColorSurfaceContainerHigh)
+
     val alpha: Flow<Float> =
         deviceEntryIconViewModel.useBackgroundProtection.flatMapLatest { useBackground ->
             if (useBackground) {

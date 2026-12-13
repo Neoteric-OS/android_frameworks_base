@@ -18,7 +18,6 @@ package com.android.systemui.keyguard.ui.viewmodel
 
 import android.content.Context
 import android.graphics.Rect
-import com.android.settingslib.Utils
 import com.android.systemui.accessibility.domain.interactor.AccessibilityInteractor
 import com.android.systemui.biometrics.domain.interactor.FingerprintPropertyInteractor
 import com.android.systemui.biometrics.domain.interactor.UdfpsOverlayInteractor
@@ -98,12 +97,15 @@ constructor(
             )
         }
 
+    // Same tint as the keyguard quick affordance icons.
     private val fgIconColor: Flow<Int> =
         configurationInteractor.onAnyConfigurationChange
-            .map { Utils.getColorAttrDefaultColor(context, android.R.attr.textColorPrimary) }
-            .onStart {
-                emit(Utils.getColorAttrDefaultColor(context, android.R.attr.textColorPrimary))
-            }
+            .map { getIconColor() }
+            .onStart { emit(getIconColor()) }
+
+    private fun getIconColor(): Int =
+        context.getColor(com.android.internal.R.color.materialColorOnSurface)
+
     private val fgIconPadding: Flow<Int> = udfpsOverlayInteractor.iconPadding
     val fgViewModel: Flow<DeviceEntryForegroundViewModel.ForegroundIconViewModel> =
         combine(fgIconColor, fgIconPadding) { color, padding ->

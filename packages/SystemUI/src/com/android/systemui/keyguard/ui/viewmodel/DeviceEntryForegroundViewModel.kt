@@ -66,7 +66,7 @@ constructor(
 
     private fun getColor(usingBackgroundProtection: Boolean): Int {
         return if (usingBackgroundProtection) {
-            Utils.getColorAttrDefaultColor(context, android.R.attr.textColorPrimary)
+            context.getColor(com.android.internal.R.color.materialColorOnSurface)
         } else {
             Utils.getColorAttrDefaultColor(context, R.attr.wallpaperTextColorAccent)
         }
