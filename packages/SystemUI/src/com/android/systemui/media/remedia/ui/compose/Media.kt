@@ -18,18 +18,26 @@
 
 package com.android.systemui.media.remedia.ui.compose
 
+import android.graphics.Bitmap
 import android.util.Log
 import android.view.ViewConfiguration
+import androidx.compose.animation.Animatable as ColorAnimatable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -49,24 +57,24 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.indication
-import androidx.compose.foundation.interaction.DragInteraction
-import androidx.compose.foundation.interaction.Interaction
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -81,6 +89,8 @@ import androidx.compose.material3.SliderColors
 import androidx.compose.material3.SliderDefaults.colors
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
+import androidx.compose.material3.carousel.CarouselItemScope
+import androidx.compose.material3.carousel.CarouselState
 import androidx.compose.material3.carousel.HorizontalCenteredHeroCarousel
 import androidx.compose.material3.carousel.rememberCarouselState
 import androidx.compose.material3.ripple
@@ -90,34 +100,44 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
@@ -128,11 +148,15 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.layoutId
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.node.Ref
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -140,8 +164,10 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
@@ -150,7 +176,6 @@ import androidx.compose.ui.util.fastCoerceIn
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastForEachIndexed
 import androidx.compose.ui.util.fastRoundToInt
-import androidx.core.graphics.ColorUtils
 import com.android.compose.PlatformButton
 import com.android.compose.PlatformIconButton
 import com.android.compose.PlatformOutlinedButton
@@ -190,13 +215,14 @@ import com.android.systemui.media.remedia.ui.viewmodel.MediaSecondaryActionViewM
 import com.android.systemui.media.remedia.ui.viewmodel.MediaSettingsButtonViewModel
 import com.android.systemui.media.remedia.ui.viewmodel.MediaViewModel
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.verticalSquish
+import com.android.systemui.qs.shared.ui.QuickSettings
 import com.android.systemui.res.R
-import com.android.systemui.surfaceeffects.core.ripple.RippleAnimationConfig
-import com.android.systemui.surfaceeffects.core.ripple.RippleShader
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -217,6 +243,7 @@ fun Media(
     mediaSquishiness: () -> Float = { 1f },
     location: Media.Location,
     expansion: () -> Float = { 0F },
+    onCardsChanged: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val viewModel: MediaViewModel =
@@ -229,24 +256,72 @@ fun Media(
 
     LaunchedEffect(visible) { viewModel.setVisibility(visible) }
 
-    viewModel.mediaUiEventLogger.logCarouselLocation(location)
+    val currentLocation by rememberUpdatedState(location)
+    var lastLoggedLocation by remember(viewModel) { mutableStateOf<Media.Location?>(null) }
+    LifecycleStartEffect(viewModel) {
+        lastLoggedLocation = currentLocation
+        viewModel.mediaUiEventLogger.logCarouselLocation(currentLocation)
+        onStopOrDispose { lastLoggedLocation = null }
+    }
+    LaunchedEffect(viewModel, location) {
+        if (lastLoggedLocation != null && lastLoggedLocation != location) {
+            lastLoggedLocation = location
+            viewModel.mediaUiEventLogger.logCarouselLocation(location)
+        }
+    }
 
-    CardCarousel(
-        viewModel = viewModel,
-        presentationStyle = presentationStyle,
-        behavior = behavior,
-        onDismissed = onDismissed,
-        modifier =
-            modifier.then(
-                if (location == Media.Location.LOCKSCREEN) {
-                    Modifier.heightIn(min = Media.DEFAULT_HEIGHT)
-                } else {
-                    Modifier
-                }
-            ),
-        mediaSquishiness = mediaSquishiness,
-        expansion = expansion,
-    )
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isLifecycleStarted by remember(lifecycleOwner) {
+        mutableStateOf(
+            lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        )
+    }
+    LifecycleStartEffect(Unit, lifecycleOwner = lifecycleOwner) {
+        isLifecycleStarted = true
+        onStopOrDispose { isLifecycleStarted = false }
+    }
+    val mediaActive: () -> Boolean =
+        remember(visible, lifecycleOwner) {
+            val state = derivedStateOf { isLifecycleStarted && visible() }
+            val getter: () -> Boolean = { state.value }
+            getter
+        }
+
+    CompositionLocalProvider(LocalMediaActive provides mediaActive) {
+        CardCarousel(
+            viewModel = viewModel,
+            presentationStyle = presentationStyle,
+            behavior = behavior,
+            onDismissed = onDismissed,
+            modifier =
+                modifier.then(
+                    if (location == Media.Location.LOCKSCREEN) {
+                        Modifier.heightIn(min = Media.DEFAULT_HEIGHT)
+                    } else {
+                        Modifier
+                    }
+                ),
+            mediaSquishiness = mediaSquishiness,
+            expansion = expansion,
+        )
+    }
+    if (onCardsChanged != null) {
+        MediaCardsChangedEffect(viewModel = viewModel, onCardsChanged = onCardsChanged)
+    }
+}
+
+@Composable
+private fun MediaCardsChangedEffect(
+    viewModel: MediaViewModel,
+    onCardsChanged: () -> Unit,
+) {
+    val currentOnCardsChanged by rememberUpdatedState(onCardsChanged)
+    val cards = viewModel.cards
+    val cardCount = cards.size
+    val firstCardKey = cards.firstOrNull()?.key
+    LaunchedEffect(cardCount, firstCardKey) {
+        currentOnCardsChanged()
+    }
 }
 
 /**
@@ -267,17 +342,28 @@ private fun CardCarousel(
     mediaSquishiness: () -> Float,
     expansion: () -> Float,
 ) {
+    val isActiveProvider = LocalMediaActive.current
+    val isVisible = viewModel.isCarouselVisible(behavior.carouselVisibility)
+    val visibilityTracker = remember { TransitionAnimTracker(isVisible) }
+    if (visibilityTracker.lastValue != isVisible) {
+        visibilityTracker.animate = Snapshot.withoutReadObservation { isActiveProvider() }
+        visibilityTracker.lastValue = isVisible
+    }
     AnimatedVisibility(
-        visible = viewModel.isCarouselVisible,
+        visible = isVisible,
         modifier = modifier,
         enter =
-            if (behavior.isCarouselSizeAnimationEnabled) {
+            if (!visibilityTracker.animate) {
+                EnterTransition.None
+            } else if (behavior.isCarouselSizeAnimationEnabled) {
                 expandVertically(expandFrom = Alignment.Top)
             } else {
                 fadeIn()
             },
         exit =
-            if (behavior.isCarouselSizeAnimationEnabled) {
+            if (!visibilityTracker.animate) {
+                ExitTransition.None
+            } else if (behavior.isCarouselSizeAnimationEnabled) {
                 shrinkVertically(shrinkTowards = Alignment.Top)
             } else {
                 fadeOut()
@@ -295,6 +381,91 @@ private fun CardCarousel(
 }
 
 @Composable
+private fun CardCarouselActiveEffects(
+    viewModel: MediaViewModel,
+    carouselState: CarouselState,
+    presentationStyle: MediaPresentationStyle,
+    snapNextStyleChangeRef: Ref<Boolean>,
+    getUserTappedIndex: () -> Int?,
+    setUserTappedIndex: (Int?) -> Unit,
+) {
+    val isActive = rememberIsMediaActive()
+    val isActiveProvider = LocalMediaActive.current
+    val wasActiveRef = remember { Ref<Boolean>().apply { value = isActive } }
+    LaunchedEffect(viewModel.currentIndex, isActive) {
+        val justBecameActive = wasActiveRef.value == false && isActive
+        wasActiveRef.value = isActive
+        if (isActive && viewModel.currentIndex != carouselState.currentItem) {
+            if (justBecameActive) {
+                snapNextStyleChangeRef.value = true
+                setUserTappedIndex(null)
+                try {
+                    carouselState.scrollToItem(viewModel.currentIndex)
+                    withFrameNanos {}
+                } finally {
+                    snapNextStyleChangeRef.value = false
+                }
+            } else {
+                setUserTappedIndex(viewModel.currentIndex)
+                try {
+                    carouselState.animateScrollToItem(viewModel.currentIndex)
+                } finally {
+                    setUserTappedIndex(null)
+                }
+            }
+        }
+    }
+    LaunchedEffect(carouselState.currentItem, viewModel.cards.size) {
+        if (
+            isActiveProvider() &&
+                snapNextStyleChangeRef.value != true &&
+                carouselState.currentItem < viewModel.cards.size
+        ) {
+            // This effect is triggered from both a swipe between items in the carousel, and the
+            // user tapping on a thumbnail, which could animate more than one index away.
+            // In the second case, we need to ignore the intermediate events caused by
+            // `animateScrollToItem`, so that scrolling can fully complete.
+            val tappedIndex = getUserTappedIndex()
+            if (tappedIndex == null || carouselState.currentItem == tappedIndex) {
+                viewModel.onCardSelected(carouselState.currentItem)
+
+                val areDeviceChipsVisible =
+                    presentationStyle !in
+                        listOf(MediaPresentationStyle.Thumbnail, MediaPresentationStyle.Compact)
+                viewModel.onCardVisible(carouselState.currentItem, areDeviceChipsVisible)
+
+                setUserTappedIndex(null)
+            }
+        }
+    }
+    LaunchedEffect(isActive, viewModel.cards.size) {
+        if (isActive && viewModel.currentIndex < viewModel.cards.size) {
+            val areDeviceChipsVisible =
+                presentationStyle !in
+                    listOf(MediaPresentationStyle.Thumbnail, MediaPresentationStyle.Compact)
+            viewModel.onCardVisible(viewModel.currentIndex, areDeviceChipsVisible)
+        }
+    }
+    LaunchedEffect(viewModel.scrollToFirst, isActive) {
+        if (viewModel.scrollToFirst && viewModel.cards.isNotEmpty()) {
+            if (isActive && carouselState.currentItem != 0) {
+                setUserTappedIndex(0)
+                try {
+                    carouselState.animateScrollToItem(0)
+                } finally {
+                    if (getUserTappedIndex() == 0) {
+                        setUserTappedIndex(null)
+                    }
+                }
+            } else if (carouselState.currentItem != 0) {
+                carouselState.scrollToItem(0)
+            }
+            viewModel.onScrollToFirstCard()
+        }
+    }
+}
+
+@Composable
 private fun CardCarouselContent(
     viewModel: MediaViewModel,
     presentationStyle: MediaPresentationStyle,
@@ -304,39 +475,36 @@ private fun CardCarouselContent(
     mediaSquishiness: () -> Float,
     expansion: () -> Float,
 ) {
+    val currentBehavior by rememberUpdatedState(behavior)
     val carouselState = rememberCarouselState {
-        if (behavior.isCarouselScrollingEnabled) {
+        if (currentBehavior.isCarouselScrollingEnabled) {
             viewModel.cards.size
         } else {
             1
         }
     }
-    var userTappedIndex by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(viewModel.currentIndex) {
-        if (viewModel.currentIndex != carouselState.currentItem) {
-            userTappedIndex = viewModel.currentIndex
-            carouselState.animateScrollToItem(viewModel.currentIndex)
+    val isActiveProvider = LocalMediaActive.current
+    val snapNextStyleChangeRef = remember { Ref<Boolean>().apply { value = false } }
+    val userTappedIndexState = remember { mutableStateOf<Int?>(null) }
+    val getUserTappedIndex: () -> Int? = remember(userTappedIndexState) { { userTappedIndexState.value } }
+    val setUserTappedIndex: (Int?) -> Unit =
+        remember(userTappedIndexState) { { userTappedIndexState.value = it } }
+    val shouldSnapSceneProvider: () -> Boolean =
+        remember(isActiveProvider, snapNextStyleChangeRef) {
+            { !isActiveProvider() || snapNextStyleChangeRef.value == true }
         }
-    }
-    LaunchedEffect(carouselState.currentItem, viewModel.cards.size) {
-        if (carouselState.currentItem < viewModel.cards.size) {
-            // This effect is triggered from both a swipe between items in the carousel, and the
-            // user tapping on a thumbnail, which could animate more than one index away.
-            // In the second case, we need to ignore the intermediate events caused by
-            // `animateScrollToItem`, so that scrolling can fully complete.
-            if (userTappedIndex == null || carouselState.currentItem == userTappedIndex) {
-                viewModel.onCardSelected(carouselState.currentItem)
-
-                val areDeviceChipsVisible =
-                    presentationStyle !in
-                        listOf(MediaPresentationStyle.Thumbnail, MediaPresentationStyle.Compact)
-                viewModel.onCardVisible(carouselState.currentItem, areDeviceChipsVisible)
-
-                userTappedIndex = null
-            }
-        }
-    }
+    CardCarouselActiveEffects(
+        viewModel = viewModel,
+        carouselState = carouselState,
+        presentationStyle = presentationStyle,
+        snapNextStyleChangeRef = snapNextStyleChangeRef,
+        getUserTappedIndex = getUserTappedIndex,
+        setUserTappedIndex = setUserTappedIndex,
+    )
     val isSwipingEnabled = behavior.isCarouselScrollingEnabled
+    val isDismissible = behavior.isCarouselDismissible
+    val canDismiss: () -> Boolean =
+        remember { { currentBehavior.isCarouselDismissFalseTouch?.invoke() != true } }
 
     val roundedCornerShape = remember { RoundedCornerShape(32.dp) }
 
@@ -344,89 +512,190 @@ private fun CardCarouselContent(
         modifier =
             modifier
                 .graphicsLayer {
-                    shape = roundedCornerShape
+                    shape = if (viewModel.cards.size <= 1) roundedCornerShape else RectangleShape
                     clip = true
                 }
     ) {
-        @Composable
-        fun PagerContent() {
-            Box(modifier = Modifier.sysuiResTag(MediaRes.MEDIA_CAROUSEL_SCROLLER)) {
-                HorizontalCenteredHeroCarousel(
-                    state = carouselState,
-                    modifier = Modifier.sysuiResTag(MediaRes.MEDIA_CAROUSEL),
-                    userScrollEnabled = isSwipingEnabled,
-                    itemSpacing = 8.dp,
-                    minSmallItemWidth = 48.dp,
-                    maxSmallItemWidth = 48.dp,
-                    contentPadding = PaddingValues.Zero,
-                ) { pageIndex: Int ->
-                    if (behavior.isCarouselScrollingEnabled || pageIndex == 0) {
-                        if (Media.DEBUG) {
-                            Log.d(
-                                Media.TAG,
-                                "composing media card ${viewModel.cards[pageIndex].key}",
-                            )
-                        }
-                        val presentation =
-                            if (
-                                pageIndex == viewModel.currentIndex ||
-                                    !behavior.isCarouselScrollingEnabled
-                            ) {
-                                presentationStyle
-                            } else {
-                                MediaPresentationStyle.Thumbnail
-                            }
-                        Card(
-                            mediaViewModel = viewModel,
-                            cardIndex = pageIndex,
-                            cardStyle = presentation,
-                            carouselStyle = presentationStyle,
-                            mediaSquishiness = mediaSquishiness,
-                            expansion = expansion,
-                            modifier =
-                                Modifier.maskClip(roundedCornerShape)
-                                    .fillMaxWidth()
-                                    .sysuiResTag(MediaRes.MEDIA_CONTROLS),
-                        )
-                    }
-                }
-            }
+        // Keep SwipeToReveal and overscrollToDismiss permanently composed and pass the pager as
+        // an isolated content slot so switching between QQS (dismissible) and QS (swipe-to-reveal)
+        // updates only gesture-enabled flags without recomposing HorizontalCenteredHeroCarousel or
+        // any of the media cards.
+        CardCarouselSwipeContainer(
+            isSwipingEnabled = isSwipingEnabled,
+            isDismissible = isDismissible,
+            canDismiss = canDismiss,
+            onDismissed = onDismissed,
+            settingsButtonViewModel = viewModel.settingsButtonViewModel,
+        ) {
+            CardCarouselPager(
+                viewModel = viewModel,
+                carouselState = carouselState,
+                presentationStyle = presentationStyle,
+                isSwipingEnabled = isSwipingEnabled,
+                shouldSnapScene = shouldSnapSceneProvider,
+                getUserTappedIndex = getUserTappedIndex,
+                mediaSquishiness = mediaSquishiness,
+                expansion = expansion,
+            )
         }
+    }
+}
 
-        if (behavior.isCarouselDismissible) {
+@Composable
+private fun CardCarouselSwipeContainer(
+    isSwipingEnabled: Boolean,
+    isDismissible: Boolean,
+    canDismiss: () -> Boolean,
+    onDismissed: () -> Unit,
+    settingsButtonViewModel: MediaSettingsButtonViewModel,
+    content: @Composable () -> Unit,
+) {
+    val overscrollEffect = rememberOffsetOverscrollEffect()
+    SwipeToReveal(
+        foregroundContent = {
             Box(
                 modifier =
                     Modifier.overscrollToDismiss(
                         orientation = Orientation.Horizontal,
-                        enabled = isSwipingEnabled,
-                        canDismiss = { behavior.isCarouselDismissFalseTouch?.invoke() != true },
+                        enabled = isSwipingEnabled && isDismissible,
+                        canDismiss = canDismiss,
                         onDismissed = onDismissed,
                     )
             ) {
-                PagerContent()
+                content()
             }
-        } else {
-            val overscrollEffect = rememberOffsetOverscrollEffect()
-            SwipeToReveal(
-                foregroundContent = { PagerContent() },
-                foregroundContentEffect = overscrollEffect,
-                revealedContent = { revealAmount ->
-                    RevealedContent(
-                        viewModel = viewModel.settingsButtonViewModel,
-                        revealAmount = revealAmount,
-                    )
-                },
-                isSwipingEnabled = isSwipingEnabled,
+        },
+        foregroundContentEffect = overscrollEffect,
+        revealedContent = { revealAmount ->
+            RevealedContent(
+                viewModel = settingsButtonViewModel,
+                revealAmount = revealAmount,
             )
-        }
-    }
+        },
+        isSwipingEnabled = isSwipingEnabled && !isDismissible,
+    )
+}
 
-    LaunchedEffect(viewModel.scrollToFirst) {
-        if (viewModel.scrollToFirst && viewModel.cards.isNotEmpty()) {
-            carouselState.animateScrollToItem(0)
-            viewModel.onScrollToFirstCard()
+@Composable
+private fun CardCarouselPager(
+    viewModel: MediaViewModel,
+    carouselState: CarouselState,
+    presentationStyle: MediaPresentationStyle,
+    isSwipingEnabled: Boolean,
+    shouldSnapScene: () -> Boolean,
+    getUserTappedIndex: () -> Int?,
+    mediaSquishiness: () -> Float,
+    expansion: () -> Float,
+) {
+    val defaultCardHeightPxState = remember { mutableIntStateOf(0) }
+    val defaultCardHeightPx: () -> Int =
+        remember(defaultCardHeightPxState) { { defaultCardHeightPxState.intValue } }
+    val onDefaultCardHeightMeasured: (Int) -> Unit =
+        remember(defaultCardHeightPxState) {
+            { height ->
+                if (height > 0 && defaultCardHeightPxState.intValue != height) {
+                    defaultCardHeightPxState.intValue = height
+                }
+            }
+        }
+    val isCarouselScrolling: () -> Boolean =
+        remember(carouselState) { { carouselState.isScrollInProgress } }
+
+    Box(modifier = Modifier.sysuiResTag(MediaRes.MEDIA_CAROUSEL_SCROLLER)) {
+        HorizontalCenteredHeroCarousel(
+            state = carouselState,
+            modifier = Modifier.sysuiResTag(MediaRes.MEDIA_CAROUSEL),
+            userScrollEnabled = isSwipingEnabled,
+            itemSpacing = 8.dp,
+            minSmallItemWidth = 48.dp,
+            maxSmallItemWidth = 48.dp,
+            contentPadding = PaddingValues.Zero,
+        ) { pageIndex: Int ->
+            if ((isSwipingEnabled || pageIndex == 0) && pageIndex < viewModel.cards.size) {
+                if (Media.DEBUG) {
+                    Log.d(
+                        Media.TAG,
+                        "composing media card ${viewModel.cards[pageIndex].key}",
+                    )
+                }
+                val activeCardIndex = getUserTappedIndex() ?: carouselState.currentItem
+                val presentation =
+                    if (pageIndex == activeCardIndex || !isSwipingEnabled) {
+                        presentationStyle
+                    } else {
+                        MediaPresentationStyle.Thumbnail
+                    }
+                val cardModifier =
+                    if (viewModel.cards.size > 1) {
+                        roundedMaskClip(32.dp)
+                    } else {
+                        Modifier
+                    }
+                Card(
+                    mediaViewModel = viewModel,
+                    cardIndex = pageIndex,
+                    cardStyle = presentation,
+                    carouselStyle = presentationStyle,
+                    shouldSnapScene = shouldSnapScene,
+                    mediaSquishiness = mediaSquishiness,
+                    expansion = expansion,
+                    isCarouselScrolling = isCarouselScrolling,
+                    defaultCardHeightPx = defaultCardHeightPx,
+                    onDefaultCardHeightMeasured = onDefaultCardHeightMeasured,
+                    modifier =
+                        cardModifier
+                            .fillMaxWidth()
+                            .sysuiResTag(MediaRes.MEDIA_CONTROLS),
+                )
+            }
         }
     }
+}
+
+/**
+ * Hardware-accelerated rounded carousel mask clip.
+ *
+ * Replaces Material3's [CarouselItemScope.maskClip], which wraps the shape in a `GenericShape`
+ * (`Outline.Generic(Path)`) and forces a slow MSAA stencil `clipPath` pass on every QS scroll
+ * frame when 2+ cards are present. Emitting [Outline.Rounded] directly keeps HWUI on its hardware
+ * `setRoundRect` fast path while preserving identical rounded masking during carousel scrolls.
+ */
+@Composable
+private fun CarouselItemScope.roundedMaskClip(cornerRadius: Dp): Modifier {
+    val drawInfo = carouselItemDrawInfo
+    val shape =
+        remember(drawInfo, cornerRadius) {
+            object : Shape {
+                override fun createOutline(
+                    size: Size,
+                    layoutDirection: LayoutDirection,
+                    density: Density,
+                ): Outline {
+                    val mask = drawInfo.maskRect
+                    val left = max(mask.left, 0f)
+                    val top = max(mask.top, 0f)
+                    val right = min(mask.right, size.width)
+                    val bottom = min(mask.bottom, size.height)
+                    val width = right - left
+                    val height = bottom - top
+                    if (width <= 0f || height <= 0f) {
+                        return Outline.Rectangle(Rect.Zero)
+                    }
+                    val maxRadius = min(width, height) * 0.5f
+                    val radiusPx = min(with(density) { cornerRadius.toPx() }, maxRadius)
+                    return Outline.Rounded(
+                        RoundRect(
+                            left = left,
+                            top = top,
+                            right = right,
+                            bottom = bottom,
+                            cornerRadius = CornerRadius(radiusPx),
+                        )
+                    )
+                }
+            }
+        }
+    return Modifier.clip(shape)
 }
 
 /** Renders the UI of a single media card. */
@@ -436,44 +705,51 @@ private fun Card(
     cardIndex: Int,
     cardStyle: MediaPresentationStyle,
     carouselStyle: MediaPresentationStyle,
+    shouldSnapScene: () -> Boolean,
     modifier: Modifier = Modifier,
     mediaSquishiness: () -> Float,
     expansion: () -> Float,
+    isCarouselScrolling: () -> Boolean = { false },
+    defaultCardHeightPx: () -> Int = { 0 },
+    onDefaultCardHeightMeasured: (Int) -> Unit = {},
 ) {
     val viewModel = mediaViewModel.cards[cardIndex]
-    val stlState =
-        rememberMutableSceneTransitionLayoutState(
-            initialScene = cardStyle.toScene(),
-            transitions = Media.Transitions,
-        )
-
     val colorScheme = rememberAnimatedColorScheme(viewModel.colorScheme)
+    val primaryTargetColor = viewModel.colorScheme?.primary ?: MaterialTheme.colorScheme.primaryFixed
+    val currentPrimaryTargetColor by rememberUpdatedState(primaryTargetColor)
 
-    val rippleController = remember { MediaTouchRippleController() }
-    val density = LocalDensity.current.density
-    LaunchedEffect(density) {
-        rippleController.density = density
-    }
-    LaunchedEffect(colorScheme.primary) {
-        rippleController.updateColor(colorScheme.primary.toArgb())
-    }
-    DisposableEffect(Unit) {
+    val cardScope = rememberCoroutineScope()
+    val rippleController =
+        remember(cardScope) {
+            MediaTouchRippleController(
+                coroutineScope = cardScope,
+                initialTintRgb = currentPrimaryTargetColor.toArgb() and 0x00FFFFFF,
+            )
+        }
+    DisposableEffect(rippleController) {
         onDispose {
-            rippleController.activeRipples.clear()
+            rippleController.clear()
         }
     }
+    val localCardBounds = remember { MediaCardBounds() }
+    val rippleTrigger: (LayoutCoordinates) -> Unit =
+        remember(rippleController, localCardBounds) {
+            { buttonCoordinates: LayoutCoordinates ->
+                rippleController.playRipple(
+                    buttonCoordinates = buttonCoordinates,
+                    cardCoordinates = localCardBounds.coordinates,
+                    cardSize = localCardBounds.size,
+                    tintRgb = currentPrimaryTargetColor.toArgb() and 0x00FFFFFF,
+                )
+            }
+        }
 
-    // Each time the presentation style changes, animate to the corresponding scene.
-    LaunchedEffect(cardStyle) {
-        stlState.setTargetScene(targetScene = cardStyle.toScene(), animationScope = this)
-    }
-
-    CompositionLocalProvider(LocalMediaTouchRippleController provides rippleController) {
+    CompositionLocalProvider(LocalMediaTouchRippleTrigger provides rippleTrigger) {
         Box(
             modifier =
-                modifier.onGloballyPositioned {
-                    rippleController.cardCoordinates = it
-                    rippleController.cardSize =
+                modifier.onPlaced {
+                    localCardBounds.coordinates = it
+                    localCardBounds.size =
                         Size(it.size.width.toFloat(), it.size.height.toFloat())
                 }
         ) {
@@ -483,16 +759,17 @@ private fun Card(
                     colorScheme = colorScheme,
                     modifier =
                         Modifier.matchParentSize()
-                            .sysuiResTag(MediaRes.BACKGROUND)
-                            .clip(RoundedCornerShape(32.dp)),
+                            .sysuiResTag(MediaRes.BACKGROUND),
                 )
-                MediaTouchRippleOverlay(
-                    rippleController = rippleController,
-                    modifier =
-                        Modifier.matchParentSize()
-                            .sysuiResTag(MediaRes.TOUCH_RIPPLE_VIEW)
-                            .clip(RoundedCornerShape(32.dp)),
-                )
+                if (cardStyle != MediaPresentationStyle.Thumbnail || rippleController.hasActiveRipple) {
+                    MediaTouchRippleOverlay(
+                        rippleController = rippleController,
+                        primaryColor = primaryTargetColor,
+                        modifier =
+                            Modifier.matchParentSize()
+                                .sysuiResTag(MediaRes.TOUCH_RIPPLE_VIEW),
+                    )
+                }
             }
 
             Expandable(
@@ -500,91 +777,213 @@ private fun Card(
                     rememberExpandableController(color = Color.Transparent, shape = RectangleShape),
                 useModifierBasedImplementation = true,
                 modifier = Modifier.verticalSquish(mediaSquishiness),
-            ) {
-                key(stlState) {
-                    SceneTransitionLayout(state = stlState, debugName = "Media Card") {
-                        scene(Media.Scenes.Default) {
-                            CardForeground(
-                                expandable = it,
-                                mediaViewModel = mediaViewModel,
-                                cardIndex = cardIndex,
-                                colorScheme = colorScheme,
-                                threeRows = true,
-                                fillHeight = false,
-                            )
-                        }
-
-                        scene(Media.Scenes.Large) {
-                            CardForeground(
-                                expandable = it,
-                                mediaViewModel = mediaViewModel,
-                                cardIndex = cardIndex,
-                                colorScheme = colorScheme,
-                                threeRows = true,
-                                fillHeight = true,
-                            )
-                        }
-
-                        scene(Media.Scenes.Compressed) {
-                            CardForeground(
-                                expandable = it,
-                                mediaViewModel = mediaViewModel,
-                                cardIndex = cardIndex,
-                                colorScheme = colorScheme,
-                                threeRows = false,
-                                fillHeight = false,
-                            )
-                        }
-
-                        scene(Media.Scenes.Compact) {
-                            CompactCardForeground(expandable = it, viewModel = viewModel)
-                        }
-
-                        scene(Media.Scenes.Thumbnail) {
-                            // Thumbnail is album art only, no foreground elements
-                            var thumbnailModifier =
-                                Modifier.clickable(onClick = { viewModel.onClick(it) }).height {
-                                    when (carouselStyle) {
-                                        MediaPresentationStyle.Default -> Media.DEFAULT_HEIGHT
-                                        // Large is only used for communal, which isn't scrollable
-                                        MediaPresentationStyle.Large -> Dp.Unspecified
-                                        MediaPresentationStyle.Compressed ->
-                                            lerp(
-                                                Media.COMPRESSED_HEIGHT,
-                                                Media.DEFAULT_HEIGHT,
-                                                expansion(),
-                                            )
-                                        MediaPresentationStyle.Compact -> Media.COMPACT_HEIGHT
-                                        else ->
-                                            throw IllegalArgumentException(
-                                                "Invalid carousel presentation"
-                                            )
-                                    }.roundToPx()
+            ) { expandable ->
+                if (carouselStyle == MediaPresentationStyle.Default) {
+                    // Fast path for Default carousels (portrait QS, QQS, lockscreen): avoid a
+                    // nested SceneTransitionLayout/LookaheadScope per card. Peeking Thumbnail
+                    // cards defer composing CardForeground until the card is selected or the user
+                    // starts swiping the carousel, then latch it permanently at alpha=0 so
+                    // subsequent swipes animate only GPU RenderNode alpha with zero churn.
+                    val isThumbnail = cardStyle == MediaPresentationStyle.Thumbnail
+                    val isThumbnailState = rememberUpdatedState(isThumbnail)
+                    val foregroundComposedRef = remember {
+                        Ref<Boolean>().apply { value = !isThumbnail }
+                    }
+                    val shouldComposeForeground by
+                        remember(isCarouselScrolling) {
+                            derivedStateOf {
+                                if (foregroundComposedRef.value == true) {
+                                    true
+                                } else if (!isThumbnailState.value || isCarouselScrolling()) {
+                                    foregroundComposedRef.value = true
+                                    true
+                                } else {
+                                    false
                                 }
-                            if (carouselStyle == MediaPresentationStyle.Compact) {
-                                thumbnailModifier =
-                                    thumbnailModifier.then(
-                                        Modifier.background(MaterialTheme.colorScheme.surfaceContainer)
-                                    )
                             }
-                            Spacer(modifier = modifier.then(thumbnailModifier))
+                        }
+                    val foregroundAlpha = remember { Animatable(if (isThumbnail) 0f else 1f) }
+                    LaunchedEffect(isThumbnail) {
+                        val target = if (isThumbnail) 0f else 1f
+                        if (foregroundAlpha.value != target) {
+                            if (shouldSnapScene()) {
+                                foregroundAlpha.snapTo(target)
+                            } else {
+                                foregroundAlpha.animateTo(
+                                    targetValue = target,
+                                    animationSpec = tween(durationMillis = 200),
+                                )
+                            }
                         }
                     }
-                }
-            }
-
-            LaunchedEffect(cardStyle) {
-                launch {
-                    if (
-                        cardStyle != MediaPresentationStyle.Thumbnail &&
-                            carouselStyle == MediaPresentationStyle.Compressed
+                    val parentActive = LocalMediaActive.current
+                    val isSelectedState = rememberUpdatedState(!isThumbnail)
+                    val cardActive: () -> Boolean =
+                        remember(parentActive) {
+                            val state = derivedStateOf { parentActive() && isSelectedState.value }
+                            val getter: () -> Boolean = { state.value }
+                            getter
+                        }
+                    CompositionLocalProvider(
+                        LocalMediaActive provides cardActive,
+                        LocalCardContentScope provides null,
                     ) {
-                        synchronizeMediaState(
-                            stlState,
-                            expansion,
-                            Media.Scenes.Compressed,
-                            Media.Scenes.Default,
+                        Box {
+                            if (shouldComposeForeground) {
+                                CardForeground(
+                                    expandable = expandable,
+                                    mediaViewModel = mediaViewModel,
+                                    cardIndex = cardIndex,
+                                    colorScheme = colorScheme,
+                                    threeRows = true,
+                                    fillHeight = false,
+                                    foregroundAlpha = { foregroundAlpha.value },
+                                    modifier =
+                                        Modifier.onSizeChanged { size ->
+                                            if (!isThumbnailState.value && size.height > 0) {
+                                                onDefaultCardHeightMeasured(size.height)
+                                            }
+                                        },
+                                )
+                            } else {
+                                Spacer(
+                                    modifier =
+                                        Modifier.fillMaxWidth().height {
+                                            val h = defaultCardHeightPx()
+                                            if (h > 0) h else Media.DEFAULT_HEIGHT.roundToPx()
+                                        }
+                                )
+                            }
+                            if (isThumbnail) {
+                                Spacer(
+                                    modifier =
+                                        Modifier.matchParentSize()
+                                            .clickable(
+                                                interactionSource =
+                                                    remember { MutableInteractionSource() },
+                                                indication = null,
+                                                onClick = { viewModel.onClick(expandable) },
+                                            )
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    val stlState =
+                        rememberMutableSceneTransitionLayoutState(
+                            initialScene = cardStyle.toScene(),
+                            transitions = Media.Transitions,
                         )
+                    LaunchedEffect(cardStyle) {
+                        val targetScene = cardStyle.toScene()
+                        if (shouldSnapScene()) {
+                            stlState.snapTo(targetScene)
+                        } else {
+                            stlState.setTargetScene(targetScene = targetScene, animationScope = this)
+                        }
+                    }
+                    key(stlState) {
+                        SceneTransitionLayout(state = stlState, debugName = "Media Card") {
+                            scene(Media.Scenes.Default) {
+                                CompositionLocalProvider(LocalCardContentScope provides this) {
+                                    CardForeground(
+                                        expandable = expandable,
+                                        mediaViewModel = mediaViewModel,
+                                        cardIndex = cardIndex,
+                                        colorScheme = colorScheme,
+                                        threeRows = true,
+                                        fillHeight = false,
+                                    )
+                                }
+                            }
+
+                            scene(Media.Scenes.Large) {
+                                CompositionLocalProvider(LocalCardContentScope provides this) {
+                                    CardForeground(
+                                        expandable = expandable,
+                                        mediaViewModel = mediaViewModel,
+                                        cardIndex = cardIndex,
+                                        colorScheme = colorScheme,
+                                        threeRows = true,
+                                        fillHeight = true,
+                                    )
+                                }
+                            }
+
+                            scene(Media.Scenes.Compressed) {
+                                CompositionLocalProvider(LocalCardContentScope provides this) {
+                                    CardForeground(
+                                        expandable = expandable,
+                                        mediaViewModel = mediaViewModel,
+                                        cardIndex = cardIndex,
+                                        colorScheme = colorScheme,
+                                        threeRows = false,
+                                        fillHeight = false,
+                                    )
+                                }
+                            }
+
+                            scene(Media.Scenes.Compact) {
+                                CompositionLocalProvider(LocalCardContentScope provides this) {
+                                    CompactCardForeground(
+                                        expandable = expandable,
+                                        viewModel = viewModel,
+                                    )
+                                }
+                            }
+
+                            scene(Media.Scenes.Thumbnail) {
+                                // Thumbnail is album art only, no foreground elements
+                                var thumbnailModifier =
+                                    Modifier.clickable(onClick = { viewModel.onClick(expandable) })
+                                        .height {
+                                            when (carouselStyle) {
+                                                MediaPresentationStyle.Default ->
+                                                    Media.DEFAULT_HEIGHT
+                                                // Large is only used for communal, which isn't
+                                                // scrollable
+                                                MediaPresentationStyle.Large -> Dp.Unspecified
+                                                MediaPresentationStyle.Compressed ->
+                                                    lerp(
+                                                        Media.COMPRESSED_HEIGHT,
+                                                        Media.DEFAULT_HEIGHT,
+                                                        expansion(),
+                                                    )
+                                                MediaPresentationStyle.Compact ->
+                                                    Media.COMPACT_HEIGHT
+                                                else ->
+                                                    throw IllegalArgumentException(
+                                                        "Invalid carousel presentation"
+                                                    )
+                                            }.roundToPx()
+                                        }
+                                if (carouselStyle == MediaPresentationStyle.Compact) {
+                                    thumbnailModifier =
+                                        thumbnailModifier.then(
+                                            Modifier.background(
+                                                MaterialTheme.colorScheme.surfaceContainer
+                                            )
+                                        )
+                                }
+                                Spacer(modifier = Modifier.fillMaxWidth().then(thumbnailModifier))
+                            }
+                        }
+                    }
+
+                    LaunchedEffect(cardStyle) {
+                        launch {
+                            if (
+                                cardStyle != MediaPresentationStyle.Thumbnail &&
+                                    carouselStyle == MediaPresentationStyle.Compressed
+                            ) {
+                                synchronizeMediaState(
+                                    stlState,
+                                    expansion,
+                                    Media.Scenes.Compressed,
+                                    Media.Scenes.Default,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -593,24 +992,66 @@ private fun Card(
 }
 
 @Composable
+private fun OptionalElement(
+    key: ElementKey,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val contentScope = LocalCardContentScope.current
+    if (contentScope != null) {
+        with(contentScope) { Element(key = key, modifier = modifier, content = content) }
+    } else {
+        Box(modifier = modifier, content = content)
+    }
+}
+
+@Composable
 private fun rememberAnimatedColorScheme(colorScheme: MediaColorScheme?): AnimatedColorScheme {
+    val isActiveProvider = LocalMediaActive.current
     val primaryColor = colorScheme?.primary ?: MaterialTheme.colorScheme.primaryFixed
     val onPrimaryColor = colorScheme?.onPrimary ?: MaterialTheme.colorScheme.onPrimaryFixed
     val backgroundColor = colorScheme?.background ?: MaterialTheme.colorScheme.onSurface
-    val animatedPrimary by animateColorAsState(targetValue = primaryColor)
-    val animatedOnPrimary by animateColorAsState(targetValue = onPrimaryColor)
-    val animatedBackground by animateColorAsState(targetValue = backgroundColor)
+    val animatedPrimary = remember { ColorAnimatable(primaryColor) }
+    val animatedOnPrimary = remember { ColorAnimatable(onPrimaryColor) }
+    val animatedBackground = remember { ColorAnimatable(backgroundColor) }
+    LaunchedEffect(primaryColor) {
+        if (animatedPrimary.value != primaryColor) {
+            if (isActiveProvider()) {
+                animatedPrimary.animateTo(primaryColor)
+            } else {
+                animatedPrimary.snapTo(primaryColor)
+            }
+        }
+    }
+    LaunchedEffect(onPrimaryColor) {
+        if (animatedOnPrimary.value != onPrimaryColor) {
+            if (isActiveProvider()) {
+                animatedOnPrimary.animateTo(onPrimaryColor)
+            } else {
+                animatedOnPrimary.snapTo(onPrimaryColor)
+            }
+        }
+    }
+    LaunchedEffect(backgroundColor) {
+        if (animatedBackground.value != backgroundColor) {
+            if (isActiveProvider()) {
+                animatedBackground.animateTo(backgroundColor)
+            } else {
+                animatedBackground.snapTo(backgroundColor)
+            }
+        }
+    }
 
-    return remember {
+    return remember(animatedPrimary, animatedOnPrimary, animatedBackground) {
         object : AnimatedColorScheme {
             override val primary: Color
-                get() = animatedPrimary
+                get() = animatedPrimary.value
 
             override val onPrimary: Color
-                get() = animatedOnPrimary
+                get() = animatedOnPrimary.value
 
             override val background: Color
-                get() = animatedBackground
+                get() = animatedBackground.value
         }
     }
 }
@@ -625,7 +1066,7 @@ private fun rememberAnimatedColorScheme(colorScheme: MediaColorScheme?): Animate
  * parent. If not, it'll only be as tall as needed to show its UI.
  */
 @Composable
-private fun ContentScope.CardForeground(
+private fun CardForeground(
     expandable: Expandable,
     mediaViewModel: MediaViewModel,
     cardIndex: Int,
@@ -633,13 +1074,26 @@ private fun ContentScope.CardForeground(
     threeRows: Boolean,
     fillHeight: Boolean,
     modifier: Modifier = Modifier,
+    foregroundAlpha: () -> Float = { 1f },
 ) {
     val viewModel = mediaViewModel.cards[cardIndex]
     // Can't use a Crossfade composable because of the custom layout logic below. Animate the alpha
     // of the guts (and, indirectly, of the content) from here.
     val gutsAlphaAnimatable = remember { Animatable(0f) }
     val isGutsVisible = viewModel.guts.isVisible
-    LaunchedEffect(isGutsVisible) { gutsAlphaAnimatable.animateTo(if (isGutsVisible) 1f else 0f) }
+    var isGutsAnimating by remember { mutableStateOf(false) }
+    LaunchedEffect(isGutsVisible) {
+        val target = if (isGutsVisible) 1f else 0f
+        if (gutsAlphaAnimatable.value != target) {
+            isGutsAnimating = true
+            try {
+                gutsAlphaAnimatable.animateTo(target)
+            } finally {
+                isGutsAnimating = false
+            }
+        }
+    }
+    val shouldComposeGuts = isGutsVisible || isGutsAnimating
 
     // Use a custom layout to measure the content even if the content is being hidden because the
     // internal guts are showing. This is needed because only the content knows the size the of the
@@ -656,19 +1110,21 @@ private fun ContentScope.CardForeground(
                 modifier =
                     Modifier.layoutId(Media.LayoutId.CardForeground).graphicsLayer {
                         compositingStrategy = CompositingStrategy.ModulateAlpha
-                        alpha = 1f - gutsAlphaAnimatable.value
+                        alpha = foregroundAlpha() * (1f - gutsAlphaAnimatable.value)
                     },
             )
 
-            CardGuts(
-                viewModel = viewModel.guts,
-                colorScheme = colorScheme,
-                modifier =
-                    Modifier.layoutId(Media.LayoutId.CardGuts).graphicsLayer {
-                        compositingStrategy = CompositingStrategy.ModulateAlpha
-                        alpha = gutsAlphaAnimatable.value
-                    },
-            )
+            if (shouldComposeGuts) {
+                CardGuts(
+                    viewModel = viewModel.guts,
+                    colorScheme = colorScheme,
+                    modifier =
+                        Modifier.layoutId(Media.LayoutId.CardGuts).graphicsLayer {
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                            alpha = gutsAlphaAnimatable.value
+                        },
+                )
+            }
         },
         modifier = modifier,
     ) { measurables, constraints ->
@@ -678,7 +1134,7 @@ private fun ContentScope.CardForeground(
         // Guts should always have the exact dimensions as the content, even if we don't show the
         // content.
         val gutsPlaceable =
-            measurableByLayoutId[Media.LayoutId.CardGuts]!!.measure(
+            measurableByLayoutId[Media.LayoutId.CardGuts]?.measure(
                 Constraints.fixed(contentPlaceable.width, contentPlaceable.height)
             )
 
@@ -686,7 +1142,7 @@ private fun ContentScope.CardForeground(
             // Place content so its modifiers stay active and don't wait for previous pointer events
             // after the switch from guts to content.
             contentPlaceable.place(0, 0)
-            if (viewModel.guts.isVisible || gutsAlphaAnimatable.isRunning) {
+            if (gutsPlaceable != null && (isGutsVisible || gutsAlphaAnimatable.isRunning)) {
                 gutsPlaceable.place(0, 0)
             }
         }
@@ -694,7 +1150,7 @@ private fun ContentScope.CardForeground(
 }
 
 @Composable
-private fun ContentScope.CardForegroundContent(
+private fun CardForegroundContent(
     expandable: Expandable,
     mediaViewModel: MediaViewModel,
     cardIndex: Int,
@@ -716,7 +1172,7 @@ private fun ContentScope.CardForegroundContent(
         // Always add the first/top row, regardless of presentation style.
         Box(modifier = Modifier.fillMaxWidth()) {
             // Icon.
-            Element(key = Media.Elements.AppIcon, modifier = modifier) {
+            OptionalElement(key = Media.Elements.AppIcon, modifier = Modifier) {
                 Icon(
                     icon = viewModel.icon,
                     tint = colorScheme.primary,
@@ -727,7 +1183,7 @@ private fun ContentScope.CardForegroundContent(
                 )
             }
 
-            Element(
+            OptionalElement(
                 key = Media.Elements.OutputSwitcherButton,
                 modifier = Modifier.align(Alignment.TopEnd),
             ) {
@@ -744,8 +1200,10 @@ private fun ContentScope.CardForegroundContent(
                             //
                             // The assumption is that the row can be as wide as the entire card.
                             .layout { measurable, constraints ->
-                                mediaViewModel.cardMaxWidth =
-                                    cardMaxWidth.coerceAtLeast(constraints.maxWidth)
+                                val newMaxWidth = cardMaxWidth.coerceAtLeast(constraints.maxWidth)
+                                if (newMaxWidth != mediaViewModel.cardMaxWidth) {
+                                    mediaViewModel.cardMaxWidth = newMaxWidth
+                                }
                                 val placeable = measurable.measure(constraints)
 
                                 layout(placeable.measuredWidth, placeable.measuredHeight) {
@@ -831,7 +1289,8 @@ private fun ContentScope.CardForegroundContent(
                     subtitle = viewModel.subtitle,
                     isExplicit = viewModel.isExplicit,
                     color = Color.White,
-                    modifier = Modifier.weight(1f).padding(end = 8.dp).animateContentSize(),
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    animateSize = true,
                 )
 
                 if (viewModel.actionButtonLayout == MediaCardActionButtonLayout.WithPlayPause) {
@@ -858,7 +1317,7 @@ private fun ContentScope.CardForegroundContent(
                     val areActionsVisible =
                         viewModel.actionButtonLayout == MediaCardActionButtonLayout.WithPlayPause
                     Navigation(
-                        viewModel = viewModel.navigation,
+                        cardViewModel = viewModel,
                         isSeekBarVisible = true,
                         isLeftActionVisible = areActionsVisible,
                         isRightActionVisible = areActionsVisible,
@@ -887,14 +1346,15 @@ private fun ContentScope.CardForegroundContent(
                     subtitle = viewModel.subtitle,
                     isExplicit = viewModel.isExplicit,
                     color = Color.White,
-                    modifier = Modifier.weight(1f).padding(end = 8.dp).animateContentSize(),
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    animateSize = true,
                 )
 
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     val areActionsVisible =
                         viewModel.actionButtonLayout == MediaCardActionButtonLayout.WithPlayPause
                     Navigation(
-                        viewModel = viewModel.navigation,
+                        cardViewModel = viewModel,
                         isSeekBarVisible = false,
                         isLeftActionVisible = false,
                         isRightActionVisible = areActionsVisible,
@@ -941,7 +1401,7 @@ private fun ContentScope.CardForegroundContent(
  * support the guts.
  */
 @Composable
-private fun ContentScope.CompactCardForeground(
+private fun CompactCardForeground(
     expandable: Expandable,
     viewModel: MediaCardViewModel,
     modifier: Modifier = Modifier,
@@ -1005,70 +1465,196 @@ private fun CardBackground(
     colorScheme: AnimatedColorScheme,
     modifier: Modifier = Modifier,
 ) {
-    Crossfade(targetState = image, modifier = modifier) { imageOrNull ->
+    val isActiveProvider = LocalMediaActive.current
+    val imageTracker = remember { TransitionAnimTracker(image) }
+    if (imageTracker.lastValue != image) {
+        imageTracker.animate = Snapshot.withoutReadObservation { isActiveProvider() }
+        imageTracker.lastValue = image
+    }
+    Crossfade(
+        targetState = image,
+        modifier = modifier,
+        animationSpec = if (imageTracker.animate) tween() else snap(),
+    ) { imageOrNull ->
         val backgroundImage =
             remember(imageOrNull) { imageOrNull?.let { (it as Icon.Loaded).asImageBitmap() } }
         if (backgroundImage != null) {
-            // Loaded art.
-            val gradientBaseColor = colorScheme.background
+            // Loaded art. Read colorScheme.background inside drawWithCache so color animations
+            // don't recompose CardBackground and the radial gradient Brush is cached per size/color.
             Image(
                 bitmap = backgroundImage,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier =
-                    Modifier.fillMaxSize().drawWithContent {
-                        // Draw the content (loaded art).
-                        drawContent()
-
-                        if (image != null) {
-                            // Then draw the overlay.
-                            drawRect(
-                                brush =
-                                    Brush.radialGradient(
-                                        0f to gradientBaseColor.copy(alpha = 0.65f),
-                                        1f to gradientBaseColor.copy(alpha = 0.75f),
-                                        center = size.center,
-                                        radius = max(size.width, size.height) / 2,
-                                    )
-                            )
+                    Modifier.fillMaxSize().drawWithCache {
+                        val gradientBaseColor = colorScheme.background
+                        val radius = max(size.width, size.height) / 2f
+                        val overlayBrush =
+                            if (image != null && radius > 0f) {
+                                Brush.radialGradient(
+                                    0f to gradientBaseColor.copy(alpha = 0.65f),
+                                    1f to gradientBaseColor.copy(alpha = 0.75f),
+                                    center = size.center,
+                                    radius = radius,
+                                )
+                            } else {
+                                null
+                            }
+                        onDrawWithContent {
+                            // Draw the content (loaded art).
+                            drawContent()
+                            if (overlayBrush != null) {
+                                drawRect(brush = overlayBrush)
+                            }
                         }
                     },
             )
         } else {
             // Placeholder.
-            Box(Modifier.background(colorScheme.background).fillMaxSize())
+            Spacer(Modifier.fillMaxSize().drawBehind { drawRect(colorScheme.background) })
         }
     }
 }
 
-private val LocalMediaTouchRippleController =
-    compositionLocalOf<MediaTouchRippleController?> { null }
+private val LocalMediaActive = compositionLocalOf<() -> Boolean> { { true } }
 
-private class ActiveRipple(
-    val shader: RippleShader,
-    val brush: ShaderBrush,
-    val duration: Long,
-    val shouldDistort: Boolean,
-    val progress: Animatable<Float, AnimationVector1D>,
-)
+private val LocalCardContentScope = compositionLocalOf<ContentScope?> { null }
 
-private class MediaTouchRippleController {
-    var cardCoordinates: LayoutCoordinates? = null
-    var cardSize: Size = Size.Zero
-    var primaryColor: Int = android.graphics.Color.WHITE
-    var density: Float = 1f
-    val activeRipples = mutableStateListOf<ActiveRipple>()
+private class MediaCardBounds {
+    var coordinates: LayoutCoordinates? = null
+    var size: Size = Size.Zero
+}
 
-    fun updateColor(color: Int) {
-        primaryColor = color
-        activeRipples.fastForEach { ripple ->
-            ripple.shader.color = ColorUtils.setAlphaComponent(color, 100)
+private val LocalMediaTouchRippleTrigger =
+    compositionLocalOf<((LayoutCoordinates) -> Unit)?> { null }
+
+/**
+ * Pre-baked 64x64 pre-tinted soft radial masks for the circular media touch ripple.
+ * Precomputing the alpha table once and baking the target RGB directly into each cached 16KB
+ * ImageBitmap eliminates ColorFilter shader passes, keeps textures L1-cache resident, and allows
+ * ripple animation to update only RenderNode graphicsLayer properties (translation, scale, alpha)
+ * with zero per-frame DisplayList re-recording.
+ */
+private object MediaRippleMasks {
+    const val MASK_SIZE = 64
+    const val MASK_HALF = MASK_SIZE * 0.5f
+    const val RING_INNER_EDGE = 0.32f
+    private const val MAX_CACHE_ENTRIES = 8
+
+    class TintedMasks(val fillMask: ImageBitmap, val ringMask: ImageBitmap)
+
+    private val fillAlpha: IntArray by lazy(LazyThreadSafetyMode.NONE) {
+        createAlphaTable(isRing = false)
+    }
+    private val ringAlpha: IntArray by lazy(LazyThreadSafetyMode.NONE) {
+        createAlphaTable(isRing = true)
+    }
+
+    private val cache = LinkedHashMap<Int, TintedMasks>(MAX_CACHE_ENTRIES + 2)
+
+    fun get(rgb: Int): TintedMasks {
+        val key = rgb and 0x00FFFFFF
+        cache[key]?.let { return it }
+        if (cache.size >= MAX_CACHE_ENTRIES) {
+            val iterator = cache.entries.iterator()
+            if (iterator.hasNext()) {
+                iterator.next()
+                iterator.remove()
+            }
+        }
+        return TintedMasks(
+                fillMask = createTintedBitmap(fillAlpha, key),
+                ringMask = createTintedBitmap(ringAlpha, key),
+            )
+            .also { cache[key] = it }
+    }
+
+    private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+        val t = ((x - edge0) / (edge1 - edge0)).fastCoerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+
+    private fun createAlphaTable(isRing: Boolean): IntArray {
+        val alphas = IntArray(MASK_SIZE * MASK_SIZE)
+        val center = (MASK_SIZE - 1) * 0.5f
+        for (y in 0 until MASK_SIZE) {
+            val dy = y - center
+            val rowOffset = y * MASK_SIZE
+            for (x in 0 until MASK_SIZE) {
+                val dx = x - center
+                val d = hypot(dx, dy) / center
+                val a =
+                    if (d >= 1f) {
+                        0f
+                    } else if (!isRing) {
+                        1f - smoothstep(0.45f, 1f, d)
+                    } else {
+                        val inner = smoothstep(RING_INNER_EDGE, 0.68f, d)
+                        val outer = 1f - smoothstep(0.68f, 1f, d)
+                        min(inner, outer)
+                    }
+                alphas[rowOffset + x] = (a * 255f).fastRoundToInt().coerceIn(0, 255) shl 24
+            }
+        }
+        return alphas
+    }
+
+    private fun createTintedBitmap(alphaTable: IntArray, rgb: Int): ImageBitmap {
+        val pixels = IntArray(alphaTable.size) { i -> alphaTable[i] or rgb }
+        val bitmap = Bitmap.createBitmap(MASK_SIZE, MASK_SIZE, Bitmap.Config.ARGB_8888)
+        bitmap.setPixels(pixels, 0, MASK_SIZE, 0, 0, MASK_SIZE, MASK_SIZE)
+        bitmap.prepareToDraw()
+        return bitmap.asImageBitmap()
+    }
+}
+
+internal class RippleSlot(initialTintRgb: Int) {
+    val progress: Animatable<Float, AnimationVector1D> = Animatable(1f)
+    var active: Boolean by mutableStateOf(false)
+    var fillActive: Boolean by mutableStateOf(false)
+    var centerX: Float = 0f
+    var centerY: Float = 0f
+    var maxSize: Float = 0f
+    var maxCornerDist: Float = 0f
+    var tintRgb: Int by mutableIntStateOf(initialTintRgb)
+    var generation: Int = 0
+    var job: Job? = null
+}
+
+internal class MediaTouchRippleController(
+    private val coroutineScope: CoroutineScope,
+    initialTintRgb: Int,
+) {
+    val slots: Array<RippleSlot> = Array(POOL_SIZE) { RippleSlot(initialTintRgb) }
+    val hasActiveRipple: Boolean
+        get() = slots.any { it.active }
+    private var nextReuseIndex: Int = 0
+
+    fun prewarmColor(rgb: Int) {
+        val key = rgb and 0x00FFFFFF
+        MediaRippleMasks.get(key)
+        for (slot in slots) {
+            if (!slot.active) {
+                slot.tintRgb = key
+            }
+        }
+    }
+
+    fun clear() {
+        for (slot in slots) {
+            slot.generation++
+            slot.job?.cancel()
+            slot.job = null
+            slot.fillActive = false
+            slot.active = false
         }
     }
 
     fun playRipple(
         buttonCoordinates: LayoutCoordinates,
-        coroutineScope: CoroutineScope,
+        cardCoordinates: LayoutCoordinates?,
+        cardSize: Size,
+        tintRgb: Int,
     ) {
         val card = cardCoordinates
         val centerInCard =
@@ -1087,66 +1673,75 @@ private class MediaTouchRippleController {
         val width = if (cardSize.width > 0f) cardSize.width else card?.size?.width?.toFloat() ?: 0f
         val height =
             if (cardSize.height > 0f) cardSize.height else card?.size?.height?.toFloat() ?: 0f
-        val maxEdgeRadius =
-            maxOf(
-                centerInCard.x,
-                centerInCard.y,
-                width - centerInCard.x,
-                height - centerInCard.y,
-            )
-        val maxSize = maxOf(width * 2f, maxEdgeRadius * 2f)
+        val maxDx = max(centerInCard.x, width - centerInCard.x)
+        val maxDy = max(centerInCard.y, height - centerInCard.y)
+        val maxEdgeRadius = max(maxDx, maxDy)
+        val maxSize = max(width * 2f, maxEdgeRadius * 2f)
+        if (maxSize <= 0f) return
 
-        val config =
-            RippleAnimationConfig(
-                rippleShape = RippleShader.RippleShape.CIRCLE,
-                duration = 1500L,
-                centerX = centerInCard.x,
-                centerY = centerInCard.y,
-                maxWidth = maxSize,
-                maxHeight = maxSize,
-                pixelDensity = density,
-                color = primaryColor,
-                opacity = 100,
-                sparkleStrength = 0f,
-                baseRingFadeParams = null,
-                sparkleRingFadeParams = null,
-                centerFillFadeParams = null,
-                shouldDistort = false,
-            )
+        val slot =
+            slots.firstOrNull { !it.active }
+                ?: slots[nextReuseIndex].also {
+                    nextReuseIndex = (nextReuseIndex + 1) % POOL_SIZE
+                }
 
-        val shader =
-            RippleShader(config.rippleShape).apply {
-                applyConfig(config)
+        slot.job?.cancel()
+        val gen = ++slot.generation
+        slot.centerX = centerInCard.x
+        slot.centerY = centerInCard.y
+        slot.maxSize = maxSize
+        slot.maxCornerDist = hypot(maxDx, maxDy)
+        slot.tintRgb = tintRgb and 0x00FFFFFF
+        slot.fillActive = true
+        slot.active = true
+
+        slot.job =
+            coroutineScope.launch {
+                try {
+                    slot.progress.snapTo(0f)
+                    slot.progress.animateTo(
+                        targetValue = 1f,
+                        animationSpec =
+                            tween(
+                                durationMillis = RIPPLE_DURATION_MS,
+                                easing = LinearEasing,
+                            ),
+                    ) {
+                        if (value >= 0.6f && slot.fillActive) {
+                            slot.fillActive = false
+                        }
+                    }
+                } finally {
+                    if (slot.generation == gen) {
+                        slot.fillActive = false
+                        slot.active = false
+                        slot.job = null
+                    }
+                }
             }
-        val brush = ShaderBrush(shader)
-        val animatable = Animatable(0f)
-        val activeRipple =
-            ActiveRipple(
-                shader = shader,
-                brush = brush,
-                duration = config.duration,
-                shouldDistort = config.shouldDistort,
-                progress = animatable,
-            )
+    }
 
-        if (activeRipples.size >= 10) {
-            activeRipples.removeAt(0)
+    companion object {
+        private const val POOL_SIZE = 2
+        private const val RIPPLE_DURATION_MS = 1500
+        const val RIPPLE_ALPHA = 100f / 255f
+        val STANDARD_EASING = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
+        fun computeFadeFill(rawProgress: Float): Float {
+            if (rawProgress <= 0f || rawProgress >= 0.6f) return 0f
+            return 1f - (rawProgress / 0.6f)
         }
-        activeRipples.add(activeRipple)
 
-        coroutineScope.launch {
-            try {
-                animatable.animateTo(
-                    targetValue = 1f,
-                    animationSpec =
-                        tween(
-                            durationMillis = config.duration.toInt(),
-                            easing = LinearEasing,
-                        ),
-                )
-            } finally {
-                activeRipples.remove(activeRipple)
-            }
+        fun computeFadeRing(rawProgress: Float): Float {
+            if (rawProgress <= 0f || rawProgress >= 1f) return 0f
+            val fadeIn = (rawProgress / 0.1f).fastCoerceIn(0f, 1f)
+            val fadeOut =
+                if (rawProgress <= 0.3f) {
+                    1f
+                } else {
+                    1f - ((rawProgress - 0.3f) / 0.7f).fastCoerceIn(0f, 1f)
+                }
+            return min(fadeIn, fadeOut)
         }
     }
 }
@@ -1155,26 +1750,148 @@ private class MediaTouchRippleController {
 @Composable
 private fun MediaTouchRippleOverlay(
     rippleController: MediaTouchRippleController,
+    primaryColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    if (rippleController.activeRipples.isEmpty()) {
-        Spacer(modifier)
-        return
+    LaunchedEffect(rippleController, primaryColor) {
+        rippleController.prewarmColor(primaryColor.toArgb() and 0x00FFFFFF)
     }
-
-    Canvas(modifier = modifier) {
-        rippleController.cardSize = size
-        rippleController.density = density
-        rippleController.activeRipples.fastForEach { ripple ->
-            val progress = ripple.progress.value
-            ripple.shader.rawProgress = progress
-            ripple.shader.time = progress * ripple.duration
-            ripple.shader.distortionStrength = if (ripple.shouldDistort) 1f - progress else 0f
-            runCatching {
-                drawRect(brush = ripple.brush, size = size)
-            }
+    // Card is already clipped by CardCarouselContent (1 card) or roundedMaskClip (2+ cards), so
+    // avoid a redundant nested clipToBounds RenderNode here.
+    Box(modifier = modifier) {
+        for (slot in rippleController.slots) {
+            MediaRippleLayer(slot = slot)
         }
     }
+}
+
+private val FixedRippleMaskModifier =
+    Modifier.layout { measurable, _ ->
+        val p =
+            measurable.measure(
+                Constraints.fixed(MediaRippleMasks.MASK_SIZE, MediaRippleMasks.MASK_SIZE)
+            )
+        layout(p.width, p.height) { p.place(0, 0) }
+    }
+
+@Composable
+private fun MediaRippleLayer(slot: RippleSlot) {
+    // Center fill layer: permanent warm RenderNode with pre-tinted 64x64 mask; per-frame animation
+    // updates only RenderNode scale/translation/alpha with ModulateAlpha (no offscreen FBO, no
+    // ColorFilter, no Canvas re-recording, no LayoutNode churn on tap). Gating on slot.fillActive
+    // stops reading slot.progress once fadeFill reaches 0 (t >= 0.6) to avoid 72 wasted updates.
+    Spacer(
+        modifier =
+            FixedRippleMaskModifier
+                .graphicsLayer {
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                    if (!slot.fillActive) {
+                        alpha = 0f
+                        scaleX = 1f
+                        scaleY = 1f
+                        translationX = 0f
+                        translationY = 0f
+                        return@graphicsLayer
+                    }
+                    val rawProgress = slot.progress.value
+                    val fadeFill = MediaTouchRippleController.computeFadeFill(rawProgress)
+                    if (fadeFill <= 0.005f) {
+                        alpha = 0f
+                        scaleX = 1f
+                        scaleY = 1f
+                        translationX = 0f
+                        translationY = 0f
+                        return@graphicsLayer
+                    }
+                    val easedProgress =
+                        MediaTouchRippleController.STANDARD_EASING.transform(rawProgress)
+                    val radius = slot.maxSize * easedProgress * 0.5f
+                    if (radius <= 0.5f) {
+                        alpha = 0f
+                        scaleX = 1f
+                        scaleY = 1f
+                        translationX = 0f
+                        translationY = 0f
+                        return@graphicsLayer
+                    }
+                    val blurHalf = (1.25f + (0.5f - 1.25f) * easedProgress) * 0.5f
+                    val maxVisibleRadius = radius * 1.25f * (1f + blurHalf)
+                    val fadeRing = MediaTouchRippleController.computeFadeRing(rawProgress)
+                    val scale = (maxVisibleRadius * 2f) / MediaRippleMasks.MASK_SIZE
+                    translationX = slot.centerX - MediaRippleMasks.MASK_HALF
+                    translationY = slot.centerY - MediaRippleMasks.MASK_HALF
+                    scaleX = scale
+                    scaleY = scale
+                    alpha =
+                        (fadeFill * (1f - 0.35f * fadeRing) *
+                                MediaTouchRippleController.RIPPLE_ALPHA)
+                            .fastCoerceIn(0f, 1f)
+                }
+                .drawBehind {
+                    drawImage(image = MediaRippleMasks.get(slot.tintRgb).fillMask)
+                }
+    )
+
+    // Expanding ring layer: permanent warm RenderNode with pre-tinted 64x64 mask.
+    Spacer(
+        modifier =
+            FixedRippleMaskModifier
+                .graphicsLayer {
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                    if (!slot.active) {
+                        alpha = 0f
+                        scaleX = 1f
+                        scaleY = 1f
+                        translationX = 0f
+                        translationY = 0f
+                        return@graphicsLayer
+                    }
+                    val rawProgress = slot.progress.value
+                    val fadeRing = MediaTouchRippleController.computeFadeRing(rawProgress)
+                    if (fadeRing <= 0.005f) {
+                        alpha = 0f
+                        scaleX = 1f
+                        scaleY = 1f
+                        translationX = 0f
+                        translationY = 0f
+                        return@graphicsLayer
+                    }
+                    val easedProgress =
+                        MediaTouchRippleController.STANDARD_EASING.transform(rawProgress)
+                    val radius = slot.maxSize * easedProgress * 0.5f
+                    if (radius <= 0.5f) {
+                        alpha = 0f
+                        scaleX = 1f
+                        scaleY = 1f
+                        translationX = 0f
+                        translationY = 0f
+                        return@graphicsLayer
+                    }
+                    val blurHalf = (1.25f + (0.5f - 1.25f) * easedProgress) * 0.5f
+                    val maxVisibleRadius = radius * 1.25f * (1f + blurHalf)
+                    if (
+                        MediaRippleMasks.RING_INNER_EDGE * maxVisibleRadius >=
+                            slot.maxCornerDist
+                    ) {
+                        alpha = 0f
+                        scaleX = 1f
+                        scaleY = 1f
+                        translationX = 0f
+                        translationY = 0f
+                        return@graphicsLayer
+                    }
+                    val scale = (maxVisibleRadius * 2f) / MediaRippleMasks.MASK_SIZE
+                    translationX = slot.centerX - MediaRippleMasks.MASK_HALF
+                    translationY = slot.centerY - MediaRippleMasks.MASK_HALF
+                    scaleX = scale
+                    scaleY = scale
+                    alpha =
+                        (fadeRing * MediaTouchRippleController.RIPPLE_ALPHA).fastCoerceIn(0f, 1f)
+                }
+                .drawBehind {
+                    drawImage(image = MediaRippleMasks.get(slot.tintRgb).ringMask)
+                }
+    )
 }
 
 /**
@@ -1189,13 +1906,21 @@ private fun MediaTouchRippleOverlay(
  * will not be included in the layout.
  */
 @Composable
-private fun ContentScope.Navigation(
-    viewModel: MediaNavigationViewModel,
+private fun Navigation(
+    cardViewModel: MediaCardViewModel,
     isSeekBarVisible: Boolean,
     isLeftActionVisible: Boolean,
     isRightActionVisible: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val isActive = rememberIsMediaActive()
+    val lastNavigationRef = remember(cardViewModel) { Ref<MediaNavigationViewModel>() }
+    val viewModel =
+        if (isActive || lastNavigationRef.value == null) {
+            cardViewModel.navigation.also { lastNavigationRef.value = it }
+        } else {
+            lastNavigationRef.value!!
+        }
     when (viewModel) {
         is MediaNavigationViewModel.Showing -> {
             Row(
@@ -1217,7 +1942,6 @@ private fun ContentScope.Navigation(
                     )
                 }
 
-                val interactionSource = remember { MutableInteractionSource() }
                 val colors =
                     colors(
                         activeTrackColor = Color.White,
@@ -1226,119 +1950,17 @@ private fun ContentScope.Navigation(
                     )
                 if (isSeekBarVisible) {
                     // To allow the seek bar slider to fade in and out, it's tagged as an element.
-                    Element(key = Media.Elements.SeekBarSlider, modifier = Modifier.weight(1f)) {
-                        val sliderDragDelta = remember {
-                            // Not a mutableStateOf - this is never accessed in composition and
-                            // using an anonymous object avoids generics boxing of inline Offset.
-                            object {
-                                var value = Offset.Zero
-                            }
-                        }
-                        val isEnabled = viewModel.onScrubChange != null
-                        val velocityTracker = remember { VelocityTracker() }
-                        val context = LocalContext.current
-                        val flingVelocity =
-                            remember(context) {
-                                ViewConfiguration.get(context).scaledMinimumFlingVelocity * 10
-                            }
-                        var isDrag by remember { mutableStateOf(false) }
-                        var isDragStartedOnThumb by remember { mutableStateOf(false) }
-                        val currentProgress by rememberUpdatedState(viewModel.progress)
-                        Slider(
-                            interactionSource = interactionSource,
-                            value = viewModel.progress,
-                            enabled = isEnabled,
-                            onValueChange = { progress ->
-                                if (!isDrag || isDragStartedOnThumb) {
-                                    viewModel.onScrubChange?.invoke(progress)
-                                }
-                            },
-                            onValueChangeFinished = {
-                                val velocity = velocityTracker.calculateVelocity().x
-                                if (!isDrag || isDragStartedOnThumb) {
-                                    viewModel.onScrubFinished?.invoke(
-                                        sliderDragDelta.value,
-                                        abs(velocity) < abs(flingVelocity),
-                                    )
-                                }
-
-                                isDragStartedOnThumb = false
-                                isDrag = false
-                            },
+                    OptionalElement(
+                        key = Media.Elements.SeekBarSlider,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        MediaSeekBar(
+                            progress = viewModel.progress,
+                            isSquiggly = viewModel.isSquiggly,
+                            onScrubChange = viewModel.onScrubChange,
+                            onScrubFinished = viewModel.onScrubFinished,
+                            contentDescription = viewModel.contentDescription,
                             colors = colors,
-                            thumb = {
-                                if (isEnabled) {
-                                    SeekBarThumb(
-                                        interactionSource = interactionSource,
-                                        colors = colors,
-                                    )
-                                }
-                            },
-                            track = { sliderState ->
-                                SeekBarTrack(
-                                    sliderState = sliderState,
-                                    isSquiggly = viewModel.isSquiggly,
-                                    colors = colors,
-                                    isThumbEnabled = isEnabled,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            },
-                            modifier =
-                                Modifier.fillMaxWidth()
-                                    .semantics { stateDescription = viewModel.contentDescription }
-                                    .pointerInput(Unit) {
-                                        // Track and report the drag delta to the view-model so it
-                                        // can decide whether to accept the next
-                                        // onValueChangeFinished or reject it if the drag was overly
-                                        // vertical.
-                                        awaitPointerEventScope {
-                                            var down: PointerInputChange? = null
-                                            while (true) {
-                                                val event =
-                                                    awaitPointerEvent(PointerEventPass.Initial)
-
-                                                event.changes.forEach { change ->
-                                                    // Feed the velocity tracker to detect flings
-                                                    velocityTracker.addPosition(
-                                                        change.uptimeMillis,
-                                                        change.position,
-                                                    )
-                                                }
-                                                when (event.type) {
-                                                    PointerEventType.Press -> {
-                                                        // A new gesture has begun.
-                                                        // Record the initial down input change.
-                                                        down = event.changes.last()
-                                                        isDrag = false
-                                                    }
-
-                                                    PointerEventType.Move -> {
-                                                        // The pointer has moved. If it's the same
-                                                        // pointer as the latest down, calculate and
-                                                        // report the drag delta.
-                                                        val change = event.changes.last()
-
-                                                        if (change.id == down?.id) {
-                                                            if (!isDrag) {
-                                                                val thumbX =
-                                                                    size.width * currentProgress
-                                                                // Add some forgiveness to hit
-                                                                // target by 20dp radius
-                                                                isDragStartedOnThumb =
-                                                                    abs(down.position.x - thumbX) <
-                                                                        20.dp.toPx()
-                                                            }
-                                                            isDrag = true
-                                                            if (isDragStartedOnThumb) {
-                                                                sliderDragDelta.value =
-                                                                    change.position - down.position
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    },
                         )
                     }
                 }
@@ -1382,6 +2004,132 @@ private fun ContentScope.Navigation(
     }
 }
 
+/** Renders the seek bar slider in an isolated scope with stable callbacks. */
+@Composable
+private fun MediaSeekBar(
+    progress: Float,
+    isSquiggly: Boolean,
+    onScrubChange: ((Float) -> Unit)?,
+    onScrubFinished: ((Offset, Boolean) -> Unit)?,
+    contentDescription: String,
+    colors: SliderColors,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val dragState = remember {
+        object {
+            var delta = Offset.Zero
+            var isDrag = false
+            var isDragStartedOnThumb = false
+        }
+    }
+    val isEnabled = onScrubChange != null
+    val velocityTracker = remember { VelocityTracker() }
+    val context = LocalContext.current
+    val flingVelocity =
+        remember(context) { ViewConfiguration.get(context).scaledMinimumFlingVelocity * 10 }
+    val currentProgress by rememberUpdatedState(progress)
+    val currentOnScrubChange by rememberUpdatedState(onScrubChange)
+    val currentOnScrubFinished by rememberUpdatedState(onScrubFinished)
+    val onValueChangeCallback: (Float) -> Unit =
+        remember(dragState) {
+            { newProgress ->
+                if (!dragState.isDrag || dragState.isDragStartedOnThumb) {
+                    currentOnScrubChange?.invoke(newProgress)
+                }
+            }
+        }
+    val onValueChangeFinishedCallback: () -> Unit =
+        remember(dragState, velocityTracker, flingVelocity) {
+            {
+                val velocity = velocityTracker.calculateVelocity().x
+                if (!dragState.isDrag || dragState.isDragStartedOnThumb) {
+                    currentOnScrubFinished?.invoke(
+                        dragState.delta,
+                        abs(velocity) < abs(flingVelocity),
+                    )
+                }
+                dragState.isDragStartedOnThumb = false
+                dragState.isDrag = false
+            }
+        }
+    Slider(
+        interactionSource = interactionSource,
+        value = progress,
+        enabled = isEnabled,
+        onValueChange = onValueChangeCallback,
+        onValueChangeFinished = onValueChangeFinishedCallback,
+        colors = colors,
+        thumb = {
+            if (isEnabled) {
+                SeekBarThumb(
+                    interactionSource = interactionSource,
+                    colors = colors,
+                )
+            }
+        },
+        track = { sliderState ->
+            SeekBarTrack(
+                sliderState = sliderState,
+                isSquiggly = isSquiggly,
+                colors = colors,
+                isThumbEnabled = isEnabled,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        modifier =
+            Modifier.fillMaxWidth()
+                .thenIf(contentDescription.isNotEmpty()) {
+                    Modifier.semantics { stateDescription = contentDescription }
+                }
+                .pointerInput(Unit) {
+                    // Track and report the drag delta to the view-model so it can decide whether
+                    // to accept the next onValueChangeFinished or reject it if the drag was overly
+                    // vertical.
+                    awaitPointerEventScope {
+                        var down: PointerInputChange? = null
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+
+                            event.changes.forEach { change ->
+                                // Feed the velocity tracker to detect flings
+                                velocityTracker.addPosition(
+                                    change.uptimeMillis,
+                                    change.position,
+                                )
+                            }
+                            when (event.type) {
+                                PointerEventType.Press -> {
+                                    // A new gesture has begun.
+                                    // Record the initial down input change.
+                                    down = event.changes.last()
+                                    dragState.isDrag = false
+                                }
+
+                                PointerEventType.Move -> {
+                                    // The pointer has moved. If it's the same pointer as the
+                                    // latest down, calculate and report the drag delta.
+                                    val change = event.changes.last()
+
+                                    if (change.id == down?.id) {
+                                        if (!dragState.isDrag) {
+                                            val thumbX = size.width * currentProgress
+                                            // Add some forgiveness to hit target by 20dp radius
+                                            dragState.isDragStartedOnThumb =
+                                                abs(down.position.x - thumbX) < 20.dp.toPx()
+                                        }
+                                        dragState.isDrag = true
+                                        if (dragState.isDragStartedOnThumb) {
+                                            dragState.delta = change.position - down.position
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+    )
+}
+
 /** Renders the thumb of the seek bar. */
 @Composable
 private fun SeekBarThumb(
@@ -1389,20 +2137,6 @@ private fun SeekBarThumb(
     colors: SliderColors,
     modifier: Modifier = Modifier,
 ) {
-    val interactions = remember { mutableStateListOf<Interaction>() }
-    LaunchedEffect(interactionSource) {
-        interactionSource.interactions.collect { interaction ->
-            when (interaction) {
-                is PressInteraction.Press -> interactions.add(interaction)
-                is PressInteraction.Release -> interactions.remove(interaction.press)
-                is PressInteraction.Cancel -> interactions.remove(interaction.press)
-                is DragInteraction.Start -> interactions.add(interaction)
-                is DragInteraction.Stop -> interactions.remove(interaction.start)
-                is DragInteraction.Cancel -> interactions.remove(interaction.start)
-            }
-        }
-    }
-
     Spacer(
         modifier
             .size(width = 4.dp, height = 16.dp)
@@ -1429,19 +2163,31 @@ private fun SeekBarTrack(
     amplitude: Dp = 3.dp,
     waveSpeedDpPerSec: Dp = 8.dp,
 ) {
+    val isActive = rememberIsMediaActive()
+    val isActiveProvider = LocalMediaActive.current
     // Animating the amplitude allows the squiggle to gradually grow to its full height or shrink
-    // back to a flat line as needed.
-    val animatedAmplitude by
-        animateDpAsState(
-            targetValue = if (isSquiggly) amplitude else 0.dp,
-            label = "SeekBarTrack.amplitude",
-        )
+    // back to a flat line as needed. Snap immediately when inactive so closed-shade state changes
+    // don't queue animations onto the first pull-down.
+    val targetAmplitude = if (isSquiggly) amplitude else 0.dp
+    val animatedAmplitudeState = remember { Animatable(targetAmplitude, Dp.VectorConverter) }
+    LaunchedEffect(targetAmplitude) {
+        if (animatedAmplitudeState.value != targetAmplitude) {
+            if (isActiveProvider()) {
+                animatedAmplitudeState.animateTo(
+                    targetValue = targetAmplitude,
+                    animationSpec = tween(durationMillis = 200),
+                )
+            } else {
+                animatedAmplitudeState.snapTo(targetAmplitude)
+            }
+        }
+    }
 
     // This animates the horizontal movement of the squiggle.
     val animatedWaveOffset = remember { Animatable(0f) }
 
-    LaunchedEffect(isSquiggly) {
-        if (isSquiggly) {
+    LaunchedEffect(isSquiggly, isActive) {
+        if (isSquiggly && isActive) {
             animatedWaveOffset.snapTo(0f)
             animatedWaveOffset.animateTo(
                 targetValue = 1f,
@@ -1458,29 +2204,186 @@ private fun SeekBarTrack(
         }
     }
 
+    val density = LocalDensity.current
+    val trackStrokeWidthPx = remember(density) { with(density) { 2.dp.toPx() } }
+    val trackStroke =
+        remember(trackStrokeWidthPx) {
+            Stroke(width = trackStrokeWidthPx, cap = StrokeCap.Round)
+        }
+    val waveLengthPx = remember(density, waveLength) { with(density) { waveLength.toPx() } }
+    val halfWaveLengthPx = waveLengthPx * 0.5f
+
+    if (isThumbEnabled) {
+        val trackHeight = amplitude * 2 + 4.dp
+        val extraWidthPx = waveLengthPx.fastRoundToInt() + 2
+        val maxAmplitudePx = remember(density, amplitude) { with(density) { amplitude.toPx() } }
+        val flatThresholdDp = amplitude * 0.05f
+        val showFlatActiveLineState =
+            remember(animatedAmplitudeState, flatThresholdDp) {
+                derivedStateOf { animatedAmplitudeState.value <= flatThresholdDp }
+            }
+        Box(
+            modifier =
+                modifier
+                    .height(trackHeight)
+                    .drawBehind {
+                        val centerY = size.height * 0.5f
+                        val thumbPositionPx = size.width * sliderState.value
+                        drawLine(
+                            color = colors.inactiveTrackColor,
+                            start = Offset(thumbPositionPx, centerY),
+                            end = Offset(size.width, centerY),
+                            strokeWidth = trackStrokeWidthPx,
+                            cap = StrokeCap.Round,
+                        )
+                        if (showFlatActiveLineState.value && thumbPositionPx > 0f) {
+                            drawLine(
+                                color = colors.activeTrackColor,
+                                start = Offset(0f, centerY),
+                                end = Offset(thumbPositionPx, centerY),
+                                strokeWidth = trackStrokeWidthPx,
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                    }
+        ) {
+            // Clip the active wave to [0, thumbPositionPx]. Invalidates only when sliderState.value
+            // ticks (every 500ms or while scrubbing), never on the 120Hz wave-offset tick.
+            Box(
+                modifier =
+                    Modifier.fillMaxSize().drawWithContent {
+                        val thumbPositionPx = size.width * sliderState.value
+                        if (thumbPositionPx > 0f) {
+                            clipRect(
+                                left = 0f,
+                                top = 0f,
+                                right = thumbPositionPx,
+                                bottom = size.height,
+                            ) {
+                                this@drawWithContent.drawContent()
+                            }
+                        }
+                    }
+            ) {
+                // Pre-rasterized static periodic wave: rasterized ONCE into a small cached
+                // ImageBitmap so both play/pause scaleY morph and 120Hz translationX scroll draw
+                // a single textured quad with zero Vulkan path tessellation or CTM cache misses.
+                Spacer(
+                    modifier =
+                        Modifier.layout { measurable, constraints ->
+                                val baseW = if (constraints.hasBoundedWidth) constraints.maxWidth else 0
+                                val h = if (constraints.hasBoundedHeight) constraints.maxHeight else 0
+                                val w = (baseW + extraWidthPx).coerceAtLeast(0)
+                                val p = measurable.measure(Constraints.fixed(w, h))
+                                layout(baseW, h) { p.place(0, 0) }
+                            }
+                            .graphicsLayer {
+                                compositingStrategy = CompositingStrategy.ModulateAlpha
+                                val ampRatio =
+                                    if (maxAmplitudePx > 0f) {
+                                        (animatedAmplitudeState.value.toPx() / maxAmplitudePx)
+                                            .fastCoerceIn(0f, 1f)
+                                    } else {
+                                        0f
+                                    }
+                                if (ampRatio <= 0.05f) {
+                                    alpha = 0f
+                                    translationX = 0f
+                                    scaleY = 1f
+                                } else {
+                                    alpha = 1f
+                                    translationX = -waveLengthPx * animatedWaveOffset.value
+                                    scaleY = ampRatio
+                                }
+                            }
+                            .drawWithCache {
+                                val bmpW = size.width.fastRoundToInt()
+                                val bmpH = size.height.fastRoundToInt()
+                                if (
+                                    bmpW <= 0 ||
+                                        bmpH <= 0 ||
+                                        maxAmplitudePx <= 0.01f ||
+                                        halfWaveLengthPx <= 0f
+                                ) {
+                                    onDrawBehind {}
+                                } else {
+                                    val centerY = bmpH * 0.5f
+                                    val halfWaveCount = (bmpW / halfWaveLengthPx).toInt() + 2
+                                    val androidPath =
+                                        android.graphics.Path().apply {
+                                            moveTo(0f, centerY)
+                                            for (index in 0 until halfWaveCount) {
+                                                rQuadTo(
+                                                    halfWaveLengthPx * 0.5f,
+                                                    if (index % 2 == 0) {
+                                                        -maxAmplitudePx
+                                                    } else {
+                                                        maxAmplitudePx
+                                                    },
+                                                    halfWaveLengthPx,
+                                                    0f,
+                                                )
+                                            }
+                                        }
+                                    val paint =
+                                        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+                                            .apply {
+                                                style = android.graphics.Paint.Style.STROKE
+                                                strokeWidth = trackStrokeWidthPx
+                                                strokeCap = android.graphics.Paint.Cap.ROUND
+                                                color = colors.activeTrackColor.toArgb()
+                                            }
+                                    val bitmap =
+                                        Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+                                    android.graphics.Canvas(bitmap).drawPath(androidPath, paint)
+                                    bitmap.prepareToDraw()
+                                    val waveBitmap = bitmap.asImageBitmap()
+                                    onDrawBehind { drawImage(image = waveBitmap) }
+                                }
+                            }
+                )
+            }
+        }
+        return
+    }
+
     val path = remember { Path() }
 
-    // Render the track.
-    Canvas(modifier = modifier) {
+    // Non-scrubbable tracks (no thumb) taper amplitude near the progress point; render in an
+    // isolated graphicsLayer so invalidations stay local to the track.
+    Canvas(modifier = modifier.graphicsLayer()) {
         val thumbPositionPx = size.width * sliderState.value
-        val amplitudePx = amplitude.toPx()
-        val animatedAmplitudePx = animatedAmplitude.toPx()
-        val waveLengthPx = waveLength.toPx()
-        val halfWaveLengthPx = waveLengthPx / 2
+        val animatedAmplitudePx = animatedAmplitudeState.value.toPx()
+        if (animatedAmplitudePx <= 0.01f) {
+            drawLine(
+                color = colors.inactiveTrackColor,
+                start = Offset(0f, 0f),
+                end = Offset(size.width, 0f),
+                strokeWidth = trackStrokeWidthPx,
+                cap = StrokeCap.Round,
+            )
+            if (thumbPositionPx > 0f) {
+                drawLine(
+                    color = colors.activeTrackColor,
+                    start = Offset(0f, 0f),
+                    end = Offset(thumbPositionPx, 0f),
+                    strokeWidth = trackStrokeWidthPx,
+                    cap = StrokeCap.Round,
+                )
+            }
+            return@Canvas
+        }
 
+        val amplitudePx = amplitude.toPx()
         val offsetPx = waveLengthPx * animatedWaveOffset.value
-        val totalWidth = size.width + waveLengthPx
-        val halfWaveCount = (totalWidth / halfWaveLengthPx).toInt()
+        val pathMaxWidth = size.width + waveLengthPx
+        val halfWaveCount = (pathMaxWidth / halfWaveLengthPx).toInt()
 
         var currentX = 0f
         path.reset()
         path.apply {
             repeat(halfWaveCount + 3) { index ->
-                // the position of either the peak or the trough.
                 val centerX = currentX + (halfWaveLengthPx / 2)
-
-                // We subtract offsetPx because we are shifting the whole path to the left by
-                // offsetPx, in order to calculate the new point.
                 val posDiff = centerX - (offsetPx + thumbPositionPx)
                 val transitionRatio =
                     when {
@@ -1491,14 +2394,9 @@ private fun SeekBarTrack(
                     }
                 val calculatedAmplitude = animatedAmplitudePx * transitionRatio
 
-                // Draw a half wave (either a hill or a valley shape starting and ending on
-                // the horizontal center).
                 relativeQuadraticTo(
-                    // The control point for the bezier curve is on top of the peak of the
-                    // hill or the very center bottom of the valley shape.
                     dx1 = halfWaveLengthPx / 2,
                     dy1 = if (index % 2 == 0) -calculatedAmplitude else calculatedAmplitude,
-                    // Advance horizontally, half a wave length at a time.
                     dx2 = halfWaveLengthPx,
                     dy2 = 0f,
                 )
@@ -1507,36 +2405,20 @@ private fun SeekBarTrack(
             }
         }
 
-        // To handle the change in colors, we use the same path twice.
-        // Paths are shifted by offsetPx due to the translation to the left.
         translate(left = -offsetPx, top = 0f) {
-            // Draw inactive path first.
-            if (isThumbEnabled) {
-                // The flat line after the thumb, if thumb is enabled.
-                drawLine(
+            clipRect(
+                left = offsetPx,
+                top = -amplitudePx * 2,
+                right = size.width + offsetPx,
+                bottom = amplitudePx * 2,
+            ) {
+                drawPath(
+                    path = path,
                     color = colors.inactiveTrackColor,
-                    start = Offset(thumbPositionPx + offsetPx, 0f),
-                    end = Offset(size.width + offsetPx, 0f),
-                    strokeWidth = 2.dp.toPx(),
-                    cap = StrokeCap.Round,
+                    style = trackStroke,
                 )
-            } else {
-                // Draw the full path (wave -> transition -> flat).
-                clipRect(
-                    left = offsetPx,
-                    top = -amplitudePx * 2,
-                    right = size.width + offsetPx,
-                    bottom = amplitudePx * 2,
-                ) {
-                    drawPath(
-                        path = path,
-                        color = colors.inactiveTrackColor,
-                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
-                    )
-                }
             }
 
-            // Draw the same path with active Color clipped to the thumb.
             clipRect(
                 left = offsetPx,
                 top = -amplitudePx * 2,
@@ -1546,7 +2428,7 @@ private fun SeekBarTrack(
                 drawPath(
                     path = path,
                     color = colors.activeTrackColor,
-                    style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
+                    style = trackStroke,
                 )
             }
         }
@@ -1631,17 +2513,37 @@ private fun CardGuts(
 /** Renders the metadata labels of a track. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ContentScope.Metadata(
+private fun Metadata(
     title: String,
     subtitle: String,
     isExplicit: Boolean,
     color: Color,
     modifier: Modifier = Modifier,
+    animateSize: Boolean = false,
 ) {
     // This element can be animated when switching between scenes inside a media card.
-    Element(key = Media.Elements.Metadata, modifier = modifier) {
+    val isActiveProvider = LocalMediaActive.current
+    val targetLabel = title to subtitle
+    val labelTracker = remember { TransitionAnimTracker(targetLabel, animate = true) }
+    if (labelTracker.lastValue != targetLabel) {
+        labelTracker.animate = Snapshot.withoutReadObservation { isActiveProvider() }
+        labelTracker.lastValue = targetLabel
+    }
+    val elementModifier =
+        if (animateSize) {
+            modifier.animateContentSize(
+                animationSpec = if (labelTracker.animate) MetadataSizeAnimSpec else snap()
+            )
+        } else {
+            modifier
+        }
+    OptionalElement(key = Media.Elements.Metadata, modifier = elementModifier) {
         // When the title and/or subtitle change, crossfade between the old and the new.
-        Crossfade(targetState = title to subtitle, label = "Labels.crossfade") { (title, subtitle)
+        Crossfade(
+            targetState = targetLabel,
+            animationSpec = if (labelTracker.animate) tween() else snap(),
+            label = "Labels.crossfade",
+        ) { (title, subtitle)
             ->
             Column {
                 Text(
@@ -1771,7 +2673,7 @@ private fun DeviceChip(
 
 /** Renders the primary action of media controls: the play/pause button. */
 @Composable
-private fun ContentScope.PlayPauseAction(
+private fun PlayPauseAction(
     viewModel: MediaPlayPauseActionViewModel?,
     buttonColor: Color,
     iconColor: Color,
@@ -1780,74 +2682,102 @@ private fun ContentScope.PlayPauseAction(
 ) {
     if (viewModel == null) return
 
+    val isActiveProvider = LocalMediaActive.current
     val buttonSize = DpSize(width = 72.dp, height = 48.dp)
-    val cornerRadius: Dp by
-        animateDpAsState(
-            targetValue = buttonCornerRadius(viewModel.state != MediaSessionState.Paused),
-            label = "PlayPauseAction.cornerRadius",
-        )
+    val targetCornerRadius =
+        buttonCornerRadius(viewModel.state != MediaSessionState.Paused)
+            .coerceAtMost(buttonSize.height / 2)
+    val cornerRadiusState = remember { Animatable(targetCornerRadius, Dp.VectorConverter) }
+    LaunchedEffect(targetCornerRadius) {
+        if (cornerRadiusState.value != targetCornerRadius) {
+            if (isActiveProvider()) {
+                cornerRadiusState.animateTo(
+                    targetValue = targetCornerRadius,
+                    animationSpec = tween(durationMillis = 200),
+                )
+            } else {
+                cornerRadiusState.snapTo(targetCornerRadius)
+            }
+        }
+    }
+    val buttonShape =
+        remember(cornerRadiusState) {
+            RoundedCornerShape(
+                object : CornerSize {
+                    override fun toPx(shapeSize: Size, density: Density): Float {
+                        return with(density) { cornerRadiusState.value.toPx() }
+                    }
+                }
+            )
+        }
 
     val scaleAnimatable = remember { Animatable(1.0f) }
     val scope = rememberCoroutineScope()
-    val rippleController = LocalMediaTouchRippleController.current
-    var buttonCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val rippleTrigger = LocalMediaTouchRippleTrigger.current
+    val buttonCoordinates = remember { Ref<LayoutCoordinates>() }
 
     // This element can be animated when switching between scenes inside a media card.
-    Element(key = Media.Elements.PlayPauseButton, modifier = modifier) {
-        PlatformButton(
-            onClick = {
-                if (viewModel.onClick != null) {
-                    buttonCoordinates?.let { coords ->
-                        rippleController?.playRipple(coords, scope)
-                    }
-                    viewModel.onClick.invoke()
-                    scope.launch {
-                        scaleAnimatable.animateTo(
-                            targetValue = 1.125f,
-                            animationSpec = tween(durationMillis = 250),
-                        )
-                        scaleAnimatable.animateTo(
-                            targetValue = 1.0f,
-                            animationSpec = tween(durationMillis = 250),
-                        )
-                    }
-                }
-            },
-            enabled = viewModel.onClick != null,
-            colors = ButtonDefaults.buttonColors(containerColor = buttonColor),
-            shape = RoundedCornerShape(cornerRadius),
-            modifier =
-                Modifier.size(buttonSize)
-                    .onGloballyPositioned { buttonCoordinates = it }
-                    .scale(scaleAnimatable.value),
-        ) {
-            when (viewModel.state) {
-                is MediaSessionState.Playing,
-                is MediaSessionState.Paused -> {
-                    val painterOrNull =
-                        when (viewModel.icon) {
-                            is Icon.Resource ->
-                                rememberAnimatedVectorPainter(
-                                    animatedImageVector =
-                                        AnimatedImageVector.animatedVectorResource(
-                                            id = viewModel.icon.resId
-                                        ),
-                                    atEnd = viewModel.state == MediaSessionState.Playing,
-                                )
-                            is Icon.Loaded -> rememberDrawablePainter(viewModel.icon.drawable)
-                            null -> null
+    OptionalElement(key = Media.Elements.PlayPauseButton, modifier = modifier) {
+        CompositionLocalProvider(LocalRippleConfiguration provides null) {
+            PlatformButton(
+                onClick = {
+                    if (viewModel.onClick != null) {
+                        buttonCoordinates.value?.let { coords ->
+                            rippleTrigger?.invoke(coords)
                         }
-                    painterOrNull?.let { painter ->
-                        Icon(
-                            painter = painter,
-                            contentDescription = viewModel.icon?.contentDescription?.load(),
-                            tint = iconColor,
-                            modifier = Modifier.size(24.dp).sysuiResTag(MediaRes.PLAY_PAUSE_BTN),
-                        )
+                        viewModel.onClick.invoke()
+                        scope.launch {
+                            scaleAnimatable.animateTo(
+                                targetValue = 1.125f,
+                                animationSpec = tween(durationMillis = 250),
+                            )
+                            scaleAnimatable.animateTo(
+                                targetValue = 1.0f,
+                                animationSpec = tween(durationMillis = 250),
+                            )
+                        }
                     }
-                }
-                is MediaSessionState.Buffering -> {
-                    CircularProgressIndicator(color = iconColor, modifier = Modifier.size(24.dp))
+                },
+                enabled = viewModel.onClick != null,
+                colors = ButtonDefaults.buttonColors(containerColor = buttonColor),
+                shape = buttonShape,
+                modifier =
+                    Modifier.size(buttonSize)
+                        .onPlaced { buttonCoordinates.value = it }
+                        .graphicsLayer {
+                            val s = scaleAnimatable.value
+                            scaleX = s
+                            scaleY = s
+                        },
+            ) {
+                when (viewModel.state) {
+                    is MediaSessionState.Playing,
+                    is MediaSessionState.Paused -> {
+                        val painterOrNull =
+                            when (viewModel.icon) {
+                                is Icon.Resource ->
+                                    rememberAnimatedVectorPainter(
+                                        animatedImageVector =
+                                            AnimatedImageVector.animatedVectorResource(
+                                                id = viewModel.icon.resId
+                                            ),
+                                        atEnd = viewModel.state == MediaSessionState.Playing,
+                                    )
+                                is Icon.Loaded -> rememberDrawablePainter(viewModel.icon.drawable)
+                                null -> null
+                            }
+                        painterOrNull?.let { painter ->
+                            Icon(
+                                painter = painter,
+                                contentDescription = viewModel.icon?.contentDescription?.load(),
+                                tint = iconColor,
+                                modifier = Modifier.size(24.dp).sysuiResTag(MediaRes.PLAY_PAUSE_BTN),
+                            )
+                        }
+                    }
+                    is MediaSessionState.Buffering -> {
+                        CircularProgressIndicator(color = iconColor, modifier = Modifier.size(24.dp))
+                    }
                 }
             }
         }
@@ -1861,7 +2791,7 @@ private fun ContentScope.PlayPauseAction(
  * between scenes inside a media card.
  */
 @Composable
-private fun ContentScope.SecondaryAction(
+private fun SecondaryAction(
     viewModel: MediaSecondaryActionViewModel,
     modifier: Modifier = Modifier,
     resId: String = MediaRes.EMPTY_STRING,
@@ -1869,7 +2799,7 @@ private fun ContentScope.SecondaryAction(
     iconColor: Color = Color.White,
 ) {
     if (viewModel !is MediaSecondaryActionViewModel.None && element != null) {
-        Element(key = element, modifier = modifier) {
+        OptionalElement(key = element, modifier = modifier) {
             SecondaryActionContent(viewModel = viewModel, iconColor = iconColor, resId = resId)
         }
     } else {
@@ -1891,13 +2821,12 @@ private fun SecondaryActionContent(
     resId: String,
     modifier: Modifier = Modifier,
 ) {
-    val rippleController = LocalMediaTouchRippleController.current
-    val scope = rememberCoroutineScope()
-    var buttonCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val rippleTrigger = LocalMediaTouchRippleTrigger.current
+    val buttonCoordinates = remember { Ref<LayoutCoordinates>() }
     val sharedModifier =
         modifier
             .size(48.dp)
-            .onGloballyPositioned { buttonCoordinates = it }
+            .onPlaced { buttonCoordinates.value = it }
             .padding(13.dp)
     when (viewModel) {
         is MediaSecondaryActionViewModel.Action ->
@@ -1907,8 +2836,8 @@ private fun SecondaryActionContent(
 		                PlatformIconButton(
 		                    onClick = {
 		                        if (viewModel.onClick != null) {
-		                            buttonCoordinates?.let { coords ->
-		                                rippleController?.playRipple(coords, scope)
+		                            buttonCoordinates.value?.let { coords ->
+		                                rippleTrigger?.invoke(coords)
 		                            }
 		                            viewModel.onClick.invoke()
 		                        }
@@ -1925,8 +2854,8 @@ private fun SecondaryActionContent(
 		                PlatformIconButton(
 		                    onClick = {
 		                        if (viewModel.onClick != null) {
-		                            buttonCoordinates?.let { coords ->
-		                                rippleController?.playRipple(coords, scope)
+		                            buttonCoordinates.value?.let { coords ->
+		                                rippleTrigger?.invoke(coords)
 		                            }
 		                            viewModel.onClick.invoke()
 		                        }
@@ -1981,22 +2910,24 @@ private fun RevealedContent(
     // taking into account the amount of reveal.
     Layout(
         content = {
-            val revealAlpha =
-                revealAmount().let { if (it.isNaN()) 0f else abs(it).fastCoerceIn(0f, 1f) }
             Icon(
                 icon = viewModel.icon,
                 modifier =
-                    Modifier.background(
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = revealAlpha),
+                    Modifier.layoutId(Media.LayoutId.CardRevealedContent)
+                        .graphicsLayer {
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                            val reveal = revealAmount()
+                            val revealAlpha =
+                                if (reveal.isNaN()) 0f else abs(reveal).fastCoerceIn(0f, 1f)
+                            alpha = revealAlpha
+                            rotationZ = if (reveal.isNaN()) 0f else reveal * 90f
+                        }
+                        .background(
+                            color = MaterialTheme.colorScheme.surface,
                             shape = CircleShape,
                         )
-                        .layoutId(Media.LayoutId.CardRevealedContent)
                         .size(48.dp)
                         .padding(12.dp)
-                        .graphicsLayer {
-                            alpha = revealAlpha
-                            rotationZ = revealAmount() * 90
-                        }
                         .clickable { viewModel.onClick() },
                 tint = MaterialTheme.colorScheme.onSurface,
             )
@@ -2153,7 +3084,11 @@ object Media {
         val NextButton = ElementKey("next")
         val SeekBarSlider = ElementKey("seek_bar_slider")
         val OutputSwitcherButton = ElementKey("output_switcher")
-        val MediaCarousel = ElementKey("media_carousel")
+        val MediaCarousel =
+            ElementKey(
+                "media_carousel",
+                contentPicker = QuickSettings.SharedQsMediaContentPicker,
+            )
 
         fun additionalActionButton(index: Int): ElementKey {
             val name = "additional_action_$index"
@@ -2205,6 +3140,19 @@ private fun Modifier.fractionalMaxWidth(containerMaxWidth: Int, fraction: Float)
 
         layout(placeable.measuredWidth, placeable.measuredHeight) { placeable.place(0, 0) }
     }
+}
+
+private val MetadataSizeAnimSpec =
+    spring(
+        stiffness = Spring.StiffnessMediumLow,
+        visibilityThreshold = IntSize.VisibilityThreshold,
+    )
+
+private class TransitionAnimTracker<T>(var lastValue: T, var animate: Boolean = false)
+
+@Composable
+private fun rememberIsMediaActive(): Boolean {
+    return LocalMediaActive.current()
 }
 
 @Composable

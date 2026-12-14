@@ -94,7 +94,7 @@ constructor(
                     SizedTileImpl(it, if (largeTiles.contains(it.spec)) largeTilesSpan else 1)
                 }
             }
-        val squishiness by viewModel.squishinessViewModel.squishiness.collectAsStateWithLifecycle()
+        val squishinessState = viewModel.squishinessViewModel.squishiness.collectAsStateWithLifecycle()
         val scope = rememberCoroutineScope()
 
         val bounceables =
@@ -114,7 +114,7 @@ constructor(
                 Tile(
                     tile = it.tile,
                     iconOnly = iconTilesViewModel.isIconTile(it.tile.spec),
-                    squishiness = { squishiness },
+                    squishiness = { squishinessState.value },
                     tileHapticsViewModelFactory = tileHapticsViewModelFactory,
                     coroutineScope = scope,
                     bounceableInfo =

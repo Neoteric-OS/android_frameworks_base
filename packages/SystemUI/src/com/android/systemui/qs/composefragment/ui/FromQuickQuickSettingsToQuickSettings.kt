@@ -19,12 +19,15 @@ package com.android.systemui.qs.composefragment.ui
 import com.android.compose.animation.scene.TransitionBuilder
 import com.android.systemui.qs.composefragment.SceneKeys
 import com.android.systemui.qs.shared.ui.QuickSettings.Elements
+import com.android.systemui.qs.shared.ui.QuickSettings.SHARED_MEDIA_PICKER_THRESHOLD
 
 fun TransitionBuilder.quickQuickSettingsToQuickSettings(
     animateTilesExpansion: () -> Boolean = { true }
 ) {
 
-    fractionRange(start = 0.43f) { fade(Elements.QuickSettingsContent) }
+    fractionRange(start = 0.43f, end = 1f - SHARED_MEDIA_PICKER_THRESHOLD) {
+        fade(Elements.QuickSettingsContent)
+    }
 
     fractionRange(start = 0.9f) { fade(Elements.FooterActions) }
 

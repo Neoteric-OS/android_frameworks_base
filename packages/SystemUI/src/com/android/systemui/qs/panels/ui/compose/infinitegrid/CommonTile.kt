@@ -47,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -57,7 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.paint
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -69,11 +70,11 @@ import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.DefaultAlpha
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
@@ -332,8 +333,10 @@ private fun TileLabel(
     isVisible: () -> Boolean = { true },
 ) {
     var textSize by remember { mutableIntStateOf(0) }
+    var containerWidth by remember { mutableIntStateOf(0) }
+    val overflows by remember { derivedStateOf { containerWidth > 0 && textSize > containerWidth } }
 
-    val iterations = if (isVisible()) TILE_MARQUEE_ITERATIONS else 0
+    val iterations = if (overflows && isVisible()) TILE_MARQUEE_ITERATIONS else 0
 
     BasicText(
         text = text,
@@ -344,29 +347,42 @@ private fun TileLabel(
         modifier =
             modifier
                 .fillMaxWidth()
+                .onSizeChanged { containerWidth = it.width }
                 .graphicsLayer {
                     if (textSize > size.width) {
                         compositingStrategy = CompositingStrategy.Offscreen
                     }
                 }
-                .drawWithContent {
-                    drawContent()
+                .drawWithCache {
                     if (textSize > size.width) {
-                        // Draw a blur over the end of the text
                         val edgeWidthPx = TileLabelBlurWidth.toPx()
-                        if (layoutDirection == LayoutDirection.Rtl) {
-                            drawFadedEdge(
-                                startX = 0f,
-                                endX = edgeWidthPx,
-                                colors = listOf(Color.Transparent, Color.Black),
+                        val isRtl = layoutDirection == LayoutDirection.Rtl
+                        val startX = if (isRtl) 0f else size.width - edgeWidthPx
+                        val endX = if (isRtl) edgeWidthPx else size.width
+                        val fadeBrush =
+                            Brush.horizontalGradient(
+                                colors =
+                                    if (isRtl) {
+                                        listOf(Color.Transparent, Color.Black)
+                                    } else {
+                                        listOf(Color.Black, Color.Transparent)
+                                    },
+                                startX = startX,
+                                endX = endX,
                             )
-                        } else {
-                            drawFadedEdge(
-                                startX = size.width - edgeWidthPx,
-                                endX = size.width,
-                                colors = listOf(Color.Black, Color.Transparent),
+                        val topLeft = Offset(startX, 0f)
+                        val fadeSize = Size(abs(endX - startX), size.height)
+                        onDrawWithContent {
+                            drawContent()
+                            drawRect(
+                                topLeft = topLeft,
+                                size = fadeSize,
+                                brush = fadeBrush,
+                                blendMode = BlendMode.DstIn,
                             )
                         }
+                    } else {
+                        onDrawWithContent { drawContent() }
                     }
                 }
                 .basicMarquee(
@@ -391,15 +407,6 @@ fun Modifier.largeTilePadding(isDualTarget: Boolean = false): Modifier {
     return padding(
         start = CommonTileDefaults.StartPadding,
         end = if (isDualTarget) CommonTileDefaults.DualTargetEndPadding else TileEndPadding,
-    )
-}
-
-private fun DrawScope.drawFadedEdge(startX: Float, endX: Float, colors: List<Color>) {
-    drawRect(
-        topLeft = Offset(startX, 0f),
-        size = Size(abs(endX - startX), size.height),
-        brush = Brush.horizontalGradient(colors = colors, startX = startX, endX = endX),
-        blendMode = BlendMode.DstIn,
     )
 }
 

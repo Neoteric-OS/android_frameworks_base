@@ -148,7 +148,7 @@ fun FooterActions(viewModel: FooterActionsViewModel, modifier: Modifier = Modifi
     val context = LocalContext.current
 
     // Collect alphas as soon as we are composed, even when not visible.
-    val alpha by viewModel.alpha.collectAsStateWithLifecycle()
+    val alpha = viewModel.alpha.collectAsStateWithLifecycle()
     val backgroundAlpha = viewModel.backgroundAlpha.collectAsStateWithLifecycle()
 
     var security by remember { mutableStateOf<FooterActionsSecurityButtonViewModel?>(null) }
@@ -205,7 +205,7 @@ fun FooterActions(viewModel: FooterActionsViewModel, modifier: Modifier = Modifi
     Row(
         modifier
             .fillMaxWidth()
-            .graphicsLayer { this.alpha = alpha }
+            .graphicsLayer { this.alpha = alpha.value }
             .then(backgroundModifier)
             .padding(
                 top = dimensionResource(R.dimen.qs_footer_actions_top_padding),

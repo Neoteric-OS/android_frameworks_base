@@ -65,14 +65,14 @@ private class BorderOnFocusNode(
 
     override fun ContentDrawScope.draw() {
         drawContent()
-        val focusOutline =
-            Rect(
-                left = -paddingHorizontal.toPx(),
-                top = -paddingVertical.toPx(),
-                right = size.width + paddingHorizontal.toPx(),
-                bottom = size.height + paddingVertical.toPx(),
-            )
         if (focused) {
+            val focusOutline =
+                Rect(
+                    left = -paddingHorizontal.toPx(),
+                    top = -paddingVertical.toPx(),
+                    right = size.width + paddingHorizontal.toPx(),
+                    bottom = size.height + paddingVertical.toPx(),
+                )
             drawRoundRect(
                 color = color,
                 topLeft = focusOutline.topLeft,

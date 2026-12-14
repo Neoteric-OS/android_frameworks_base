@@ -21,6 +21,8 @@ import android.icu.text.MeasureFormat
 import android.icu.util.Measure
 import android.icu.util.MeasureUnit
 import android.text.format.DateUtils
+import android.view.accessibility.AccessibilityManager
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -52,6 +54,7 @@ import kotlin.math.roundToLong
 import kotlin.time.Duration.Companion.milliseconds
 
 /** Models UI state for a media element. */
+@Stable
 class MediaViewModel
 @AssistedInject
 constructor(
@@ -70,10 +73,6 @@ constructor(
     /** Whether the internal "guts" are visible. */
     private val isGutsVisible: Boolean
         get() = interactor.isGutsVisible
-
-    /** The index of the currently-selected card. */
-    private var selectedCardIndex: Int by mutableIntStateOf(interactor.currentCarouselIndex)
-        private set
 
     /** The index of the currently visible card across different locations of media carousel */
     val currentIndex: Int by derivedStateOf {
@@ -96,18 +95,68 @@ constructor(
     // TODO: b/397989775 these variables are only used when scene_container flag is off
     private var latestVersion = emptyList<MediaCardViewModel>()
     private var latestCurrentIndex = 0
+    private var lastLoggedCarouselSize = 0
     private var isVisible: () -> Boolean = { true }
+    private val accessibilityManager: AccessibilityManager? =
+        context.getSystemService(AccessibilityManager::class.java)
 
     private val isOnLockscreen: Boolean by
         interactor.isOnLockscreen.hydratedStateOf(initialValue = true)
 
+    private val cardViewModelCache =
+        HashMap<Any, Triple<Int, MediaSessionModel, MediaCardViewModel>>()
+
     /** The current list of cards to show in the UI. */
     val cards: List<MediaCardViewModel> by derivedStateOf {
-        interactor.sessions
-            .mapIndexed { sessionIndex, session ->
-                val isCurrentSession = sessionIndex == selectedCardIndex
-                val isCurrentSessionAndScrubbing = isScrubbing && isCurrentSession
-                object : MediaCardViewModel {
+        val currentSessions = interactor.sessions
+        val result = ArrayList<MediaCardViewModel>(currentSessions.size)
+        for (sessionIndex in 0 until currentSessions.size) {
+            val session = currentSessions[sessionIndex]
+            val cached = cardViewModelCache[session.key]
+            val cardVm =
+                if (cached != null && cached.first == sessionIndex && cached.second === session) {
+                    cached.third
+                } else {
+                    createCardViewModel(sessionIndex, session).also {
+                        cardViewModelCache[session.key] = Triple(sessionIndex, session, it)
+                    }
+                }
+            result.add(cardVm)
+        }
+        if (cardViewModelCache.size > result.size) {
+            val activeKeys = HashSet<Any>(result.size)
+            for (i in 0 until result.size) {
+                activeKeys.add(result[i].key)
+            }
+            cardViewModelCache.keys.retainAll(activeKeys)
+        }
+        if (MediaControlsInComposeFlag.isEnabled) {
+            // The Compose carousel controls its own visibility and doesn't need the
+            // legacy "freeze the card list while hidden" behavior. Reading isVisible()
+            // here would also make this derived state depend on QS expansion progress,
+            // recreating every card (and recomposing the whole carousel) on every frame
+            // of the QS expand/collapse animation.
+            if (lastLoggedCarouselSize != result.size) {
+                lastLoggedCarouselSize = result.size
+                mediaLogger.logMediaCarouselSize(result.size)
+            }
+            result
+        } else {
+            if (isVisible()) {
+                if (latestVersion.size != result.size) {
+                    mediaLogger.logMediaCarouselSize(result.size)
+                }
+                latestVersion = result
+            }
+            latestVersion
+        }
+    }
+
+    private fun createCardViewModel(
+        sessionIndex: Int,
+        session: MediaSessionModel,
+    ): MediaCardViewModel {
+        return object : MediaCardViewModel {
                     override val key = session.key
                     override val icon = session.appIcon
                     override val background: Icon?
@@ -129,17 +178,25 @@ constructor(
                             }
                         }
 
-                    override val navigation: MediaNavigationViewModel
-                        get() {
-                            val onScrubChange = { progress: Float ->
-                                check(selectedCardIndex == sessionIndex) {
+                    private val leftActionVm =
+                        session.leftAction.toSecondaryActionViewModel(session)
+                    private val rightActionVm =
+                        session.rightAction.toSecondaryActionViewModel(session)
+                    private val scrubChangeCallback: ((Float) -> Unit)? =
+                        if (session.canBeScrubbed) {
+                            { progress: Float ->
+                                check(currentIndex == sessionIndex) {
                                     "Can't seek on a card that's not the selected card!"
                                 }
                                 isScrubbing = true
                                 seekProgress = progress
                             }
-
-                            val onScrubFinished = { dragDelta: Offset, isValidVelocity: Boolean ->
+                        } else {
+                            null
+                        }
+                    private val scrubFinishedCallback: ((Offset, Boolean) -> Unit)? =
+                        if (session.canBeScrubbed) {
+                            { dragDelta: Offset, isValidVelocity: Boolean ->
                                 if (
                                     isValidVelocity &&
                                         dragDelta.isHorizontal() &&
@@ -157,8 +214,52 @@ constructor(
                                 }
                                 isScrubbing = false
                             }
+                        } else {
+                            null
+                        }
+                    private val durationContentDescCached: String by lazy(LazyThreadSafetyMode.NONE) {
+                        formatTimeContentDescription(session.durationMs)
+                    }
+                    private val durationTextCached: String by lazy(LazyThreadSafetyMode.NONE) {
+                        formatTimeLabel(session.durationMs)
+                    }
+                    private var lastFormattedDescSec: Long = Long.MIN_VALUE
+                    private var lastFormattedLabelSec: Long = Long.MIN_VALUE
+                    private var lastSeekbarContentDesc: String = ""
+                    private var lastProgressText: String = ""
 
+                    override val navigation: MediaNavigationViewModel
+                        get() {
                             return if (session.canShowSeekbar) {
+                                val isCurrentSessionAndScrubbing =
+                                    isScrubbing && sessionIndex == currentIndex
+                                val displayedPositionMs =
+                                    if (isCurrentSessionAndScrubbing) {
+                                        (seekProgress * session.durationMs).toLong()
+                                    } else {
+                                        session.positionMs
+                                    }
+                                val positionSec =
+                                    displayedPositionMs / DateUtils.SECOND_IN_MILLIS
+                                val needA11yDesc =
+                                    isCurrentSessionAndScrubbing ||
+                                        accessibilityManager?.isEnabled == true
+                                if (needA11yDesc && positionSec != lastFormattedDescSec) {
+                                    lastFormattedDescSec = positionSec
+                                    lastSeekbarContentDesc =
+                                        context.getString(
+                                            R.string.controls_media_seekbar_description,
+                                            formatTimeContentDescription(displayedPositionMs),
+                                            durationContentDescCached,
+                                        )
+                                }
+                                if (
+                                    isCurrentSessionAndScrubbing &&
+                                        positionSec != lastFormattedLabelSec
+                                ) {
+                                    lastFormattedLabelSec = positionSec
+                                    lastProgressText = formatTimeLabel(displayedPositionMs)
+                                }
                                 MediaNavigationViewModel.Showing(
                                     progress =
                                         if (!isCurrentSessionAndScrubbing) {
@@ -166,36 +267,24 @@ constructor(
                                         } else {
                                             seekProgress
                                         },
-                                    left = session.leftAction.toSecondaryActionViewModel(session),
-                                    right = session.rightAction.toSecondaryActionViewModel(session),
+                                    left = leftActionVm,
+                                    right = rightActionVm,
                                     isSquiggly =
                                         session.state != MediaSessionState.Paused &&
                                             !isCurrentSessionAndScrubbing,
                                     isScrubbing = isCurrentSessionAndScrubbing,
-                                    onScrubChange =
-                                        if (session.canBeScrubbed) onScrubChange else null,
-                                    onScrubFinished =
-                                        if (session.canBeScrubbed) onScrubFinished else null,
+                                    onScrubChange = scrubChangeCallback,
+                                    onScrubFinished = scrubFinishedCallback,
                                     contentDescription =
-                                        context.getString(
-                                            R.string.controls_media_seekbar_description,
-                                            formatTimeContentDescription(session.positionMs),
-                                            formatTimeContentDescription(session.durationMs),
-                                        ),
+                                        if (needA11yDesc) lastSeekbarContentDesc else "",
                                     progressText =
-                                        if (isCurrentSessionAndScrubbing) {
-                                            formatTimeLabel(
-                                                (seekProgress * session.durationMs).toLong()
-                                            )
-                                        } else {
-                                            formatTimeLabel(session.positionMs)
-                                        },
-                                    durationText = formatTimeLabel(session.durationMs),
+                                        if (isCurrentSessionAndScrubbing) lastProgressText else "",
+                                    durationText = durationTextCached,
                                 )
                             } else {
                                 MediaNavigationViewModel.Hidden(
-                                    left = session.leftAction.toSecondaryActionViewModel(session),
-                                    right = session.rightAction.toSecondaryActionViewModel(session),
+                                    left = leftActionVm,
+                                    right = rightActionVm,
                                 )
                             }
                         }
@@ -203,7 +292,7 @@ constructor(
                     override val guts: MediaCardGutsViewModel
                         get() {
                             return MediaCardGutsViewModel(
-                                isVisible = isGutsVisible && isCurrentSession,
+                                isVisible = isGutsVisible && sessionIndex == currentIndex,
                                 text =
                                     if (session.canBeHidden) {
                                         context.getString(
@@ -355,7 +444,7 @@ constructor(
 
                     override val onClick = { expandable: Expandable ->
                         falsingSystem.runIfNotFalseTap(FalsingManager.LOW_PENALTY) {
-                            if (isCurrentSession) {
+                            if (sessionIndex == currentIndex) {
                                 mediaUiEventLogger.logTapContentView(
                                     session.uid,
                                     session.packageName,
@@ -383,25 +472,6 @@ constructor(
                         interactor.setIsGutsVisible(true)
                     }
                 }
-            }
-            .let {
-                if (MediaControlsInComposeFlag.isEnabled) {
-                    // The Compose carousel controls its own visibility and doesn't need the
-                    // legacy "freeze the card list while hidden" behavior. Reading isVisible()
-                    // here would also make this derived state depend on QS expansion progress,
-                    // recreating every card (and recomposing the whole carousel) on every frame
-                    // of the QS expand/collapse animation.
-                    it
-                } else {
-                    if (isVisible()) {
-                        if (latestVersion.size != it.size) {
-                            mediaLogger.logMediaCarouselSize(it.size)
-                        }
-                        latestVersion = it
-                    }
-                    latestVersion
-                }
-            }
     }
 
     val settingsButtonViewModel =
@@ -422,15 +492,18 @@ constructor(
 
     /** Whether the carousel should be visible. */
     val isCarouselVisible: Boolean
-        get() =
-            when (carouselVisibility) {
-                MediaCarouselVisibility.WhenNotEmpty ->
-                    interactor.hasAnyMedia && (!isOnLockscreen || interactor.allowMediaOnLockscreen)
+        get() = isCarouselVisible(carouselVisibility)
 
-                MediaCarouselVisibility.WhenAnyCardIsActive ->
-                    interactor.hasActiveMedia &&
-                        (!isOnLockscreen || interactor.allowMediaOnLockscreen)
-            }
+    /** Whether the carousel should be visible for the given [visibility] policy. */
+    fun isCarouselVisible(visibility: MediaCarouselVisibility): Boolean =
+        when (visibility) {
+            MediaCarouselVisibility.WhenNotEmpty ->
+                interactor.hasAnyMedia && (!isOnLockscreen || interactor.allowMediaOnLockscreen)
+
+            MediaCarouselVisibility.WhenAnyCardIsActive ->
+                interactor.hasActiveMedia &&
+                    (!isOnLockscreen || interactor.allowMediaOnLockscreen)
+        }
 
     fun setVisibility(visible: () -> Boolean) {
         isVisible = visible
@@ -438,18 +511,16 @@ constructor(
 
     /** Notifies that the card at [cardIndex] has been selected in the UI. */
     fun onCardSelected(cardIndex: Int) {
-        if (cardIndex == selectedCardIndex) return
+        if (cardIndex == interactor.currentCarouselIndex) return
         check(
-            MediaControlsInComposeFlag.isEnabled || !isVisible() ||
+            MediaControlsInComposeFlag.isEnabled ||
+                !isVisible() ||
                 cardIndex >= 0 && cardIndex < cards.size
         ) {
             "Invalid card index $cardIndex"
         }
-        selectedCardIndex = cardIndex
-        if (selectedCardIndex != currentIndex) {
-            mediaUiEventLogger.logMediaCarouselPage(selectedCardIndex)
-        }
-        interactor.storeCurrentCarouselIndex(selectedCardIndex)
+        mediaUiEventLogger.logMediaCarouselPage(cardIndex)
+        interactor.storeCurrentCarouselIndex(cardIndex)
         interactor.setIsGutsVisible(false)
     }
 
@@ -518,6 +589,21 @@ constructor(
         }
     }
 
+    private var cachedMeasureFormatLocale: Locale? = null
+    private var cachedMeasureFormat: MeasureFormat? = null
+
+    private fun getMeasureFormat(): MeasureFormat {
+        val locale = Locale.getDefault()
+        val cached = cachedMeasureFormat
+        if (cached != null && cachedMeasureFormatLocale == locale) {
+            return cached
+        }
+        return MeasureFormat.getInstance(locale, MeasureFormat.FormatWidth.WIDE).also {
+            cachedMeasureFormatLocale = locale
+            cachedMeasureFormat = it
+        }
+    }
+
     /**
      * Returns a time string suitable for content description, e.g. "12 minutes 34 seconds"
      *
@@ -551,8 +637,7 @@ constructor(
         }
         measures.add(Measure(seconds, MeasureUnit.SECOND))
 
-        return MeasureFormat.getInstance(Locale.getDefault(), MeasureFormat.FormatWidth.WIDE)
-            .formatMeasures(*measures.toTypedArray())
+        return getMeasureFormat().formatMeasures(*measures.toTypedArray())
     }
 
     /** Returns a time string suitable for display, e.g. "12:34" */

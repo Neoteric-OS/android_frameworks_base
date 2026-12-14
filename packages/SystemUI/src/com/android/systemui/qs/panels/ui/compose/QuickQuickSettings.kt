@@ -45,7 +45,7 @@ fun ContentScope.QuickQuickSettings(
     val columns = viewModel.columns
     val sizedTiles = viewModel.tileViewModels
     val tiles = sizedTiles.fastMap { it.tile }
-    val squishiness by viewModel.squishinessViewModel.squishiness.collectAsStateWithLifecycle()
+    val squishinessState = viewModel.squishinessViewModel.squishiness.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
     Box(modifier = modifier) {
@@ -67,7 +67,7 @@ fun ContentScope.QuickQuickSettings(
                 Tile(
                     tile = it.tile,
                     iconOnly = it.isIcon,
-                    squishiness = { squishiness },
+                    squishiness = { squishinessState.value },
                     coroutineScope = scope,
                     bounceableInfo =
                         bounceables.bounceableInfo(

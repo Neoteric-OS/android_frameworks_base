@@ -27,11 +27,14 @@ import android.media.session.MediaController
 import android.media.session.PlaybackState
 import android.provider.Settings
 import android.util.Log
+import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.graphics.Color
 import com.android.internal.annotations.GuardedBy
@@ -58,6 +61,7 @@ import com.android.systemui.util.Utils
 import com.android.systemui.util.settings.SecureSettings
 import com.android.systemui.util.time.SystemClock
 import java.util.TreeMap
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -114,6 +118,9 @@ interface MediaRepository {
     fun setSwipedAwayState()
 
     fun cleanKeysNeedRemoval()
+
+    /** Returns the latest playback position in ms for [instanceId] without invalidating [currentMedia]. */
+    fun getPositionMs(instanceId: InstanceId, fallback: Long): Long = fallback
 }
 
 @SysUISingleton
@@ -156,7 +163,19 @@ constructor(
     private val activeControllerModels = mutableMapOf<InstanceId, MediaControllerDataModel>()
     // To store active polling jobs
     private val positionPollers = mutableMapOf<InstanceId, Job>()
+    // Decoupled per-session playback position so 500ms ticks don't invalidate currentMedia/cards.
+    private val sessionPositions = ConcurrentHashMap<InstanceId, MutableLongState>()
     private val mediaMutex = Mutex()
+
+    override fun getPositionMs(instanceId: InstanceId, fallback: Long): Long =
+        sessionPositions[instanceId]?.longValue ?: fallback
+
+    private fun updateSessionPosition(instanceId: InstanceId, positionMs: Long) {
+        val state = sessionPositions.computeIfAbsent(instanceId) { mutableLongStateOf(positionMs) }
+        if (state.longValue != positionMs) {
+            state.longValue = positionMs
+        }
+    }
 
     private var _allowMediaOnLockscreen by mutableStateOf(super.allowMediaPlayerOnLockscreen.value)
 
@@ -226,11 +245,9 @@ constructor(
             controller.transportControls.seekTo(to)
             applicationScope.launch {
                 mediaMutex.withLock {
-                    currentMedia
-                        .find { it.instanceId == sessionKey }
-                        ?.let { latestModel ->
-                            updateMediaModelInStateLocked(latestModel) { it.copy(positionMs = to) }
-                        }
+                    if (currentMedia.any { it.instanceId == sessionKey }) {
+                        updateSessionPosition(sessionKey, to)
+                    }
                 }
             }
         }
@@ -239,13 +256,27 @@ constructor(
     override fun reorderMedia() {
         applicationScope.launch {
             mediaMutex.withLock {
-                currentMedia.clear()
-                currentMedia.addAll(sortedMedia.values.toList())
+                val sortedList = sortedMedia.values.toList()
+                var changed = currentMedia.size != sortedList.size
+                if (!changed) {
+                    for (i in 0 until sortedList.size) {
+                        if (currentMedia[i] != sortedList[i]) {
+                            changed = true
+                            break
+                        }
+                    }
+                }
+                if (changed) {
+                    Snapshot.withMutableSnapshot {
+                        currentMedia.clear()
+                        currentMedia.addAll(sortedList)
+                    }
+                }
             }
         }
-        currentCarouselIndex = 0
-        isGutsVisible = false
-        isUserInitiatedRemovalQueued = false
+        if (currentCarouselIndex != 0) currentCarouselIndex = 0
+        if (isGutsVisible) isGutsVisible = false
+        if (isUserInitiatedRemovalQueued) isUserInitiatedRemovalQueued = false
     }
 
     override fun storeCarouselIndex(index: Int) {
@@ -302,7 +333,21 @@ constructor(
                         }
                     }
                 val (icon, background) = getIconAndBackground(mediaData, currentModel, updateModel)
-                val mediaModel = toDataModel(controller, icon, background)
+                val cachedColorScheme =
+                    if (currentModel != null && updateModel?.isBackgroundUpdated == false) {
+                        currentModel.colorScheme
+                    } else {
+                        null
+                    }
+                val (mediaModel, actualPositionMs) =
+                    toDataModel(
+                        controller = controller,
+                        icon = icon,
+                        background = background,
+                        cachedColorScheme = cachedColorScheme,
+                        stablePositionMs = currentModel?.positionMs,
+                    )
+                updateSessionPosition(mediaModel.instanceId, actualPositionMs)
                 sortedMap[sortKey] = mediaModel
 
                 // Only setup controller when needed a new one.
@@ -310,26 +355,21 @@ constructor(
                     controller?.let { setupControllerLocked(mediaModel.instanceId, it) }
                 }
 
-                var isNewToCurrentMedia = true
-                val currentList = mutableListOf<MediaDataModel>().apply { addAll(currentMedia) }
-                currentList.forEachIndexed { index, mediaDataModel ->
-                    if (mediaDataModel.instanceId == data.instanceId) {
-                        // When loading an update for an existing media control.
-                        isNewToCurrentMedia = false
-                        if (mediaDataModel != mediaModel) {
-                            // Update media model if changed.
-                            currentList[index] = mediaModel
-                        }
+                val existingIndex = currentMedia.indexOfFirst { it.instanceId == data.instanceId }
+                if (existingIndex >= 0) {
+                    if (currentMedia[existingIndex] != mediaModel) {
+                        currentMedia[existingIndex] = mediaModel
                     }
-                }
-                currentMedia.clear()
-                if (isNewToCurrentMedia && active) {
+                } else if (active) {
                     // New media added is at the top of the current media given its priority.
                     // Media carousel should show the first card in the current media list.
-                    shouldScrollToFirst = true
-                    currentMedia.addAll(sortedMap.values.toList())
-                } else {
-                    currentMedia.addAll(currentList)
+                    val sortedList = sortedMap.values.toList()
+                    Snapshot.withMutableSnapshot {
+                        currentCarouselIndex = 0
+                        shouldScrollToFirst = true
+                        currentMedia.clear()
+                        currentMedia.addAll(sortedList)
+                    }
                 }
 
                 sortedMedia = sortedMap
@@ -340,6 +380,7 @@ constructor(
     @GuardedBy("mediaMutex")
     private fun removeFromSortedMediaLocked(data: MediaData) {
         currentMedia.removeIf { model -> data.instanceId == model.instanceId }
+        sessionPositions.remove(data.instanceId)
         sortedMedia =
             TreeMap<MediaSortKeyModel, MediaDataModel>(comparator).apply {
                 putAll(sortedMedia.filter { (_, model) -> model.instanceId != data.instanceId })
@@ -351,7 +392,9 @@ constructor(
         controller: MediaController?,
         icon: Icon,
         background: Icon?,
-    ): MediaDataModel {
+        cachedColorScheme: MediaColorScheme? = null,
+        stablePositionMs: Long? = null,
+    ): Pair<MediaDataModel, Long> {
         return withContext(backgroundDispatcher) {
             val metadata = controller?.metadata
             val currentPlaybackState = controller?.playbackState
@@ -359,44 +402,47 @@ constructor(
             val duration = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
             val position = currentPlaybackState?.position ?: 0L
             val state = currentPlaybackState?.state ?: PlaybackState.STATE_NONE
-            MediaDataModel(
-                instanceId = instanceId,
-                appUid = appUid,
-                packageName = packageName,
-                appName = app.toString(),
-                appIcon = icon,
-                background = background,
-                title = song.toString(),
-                subtitle = artist.toString(),
-                colorScheme = getScheme(artwork, packageName, userId),
-                notificationActions = actions,
-                notificationActionsCompressed = actionsToShowInCompact,
-                playbackStateActions = semanticActions,
-                outputDevice = device,
-                clickIntent = clickIntent,
-                state =
-                    when {
-                        NotificationMediaManager.isPlayingState(state) -> MediaSessionState.Playing
-                        NotificationMediaManager.isConnectingState(state) ->
-                            MediaSessionState.Buffering
-                        else -> MediaSessionState.Paused
-                    },
-                durationMs = duration,
-                positionMs = position,
-                canShowSeekbar = canShowSeekbar(currentPlaybackState, metadata),
-                canBeScrubbed = isSeekAvailable(currentPlaybackState),
-                canBeDismissed = isClearable,
-                isActive = active,
-                isResume = resumption,
-                resumeAction = resumeAction,
-                isExplicit = isExplicit,
-                suggestionData = suggestionData,
-                token = token,
-                needsImmediateRemoval =
-                    canBeRemoved() &&
-                        !useMediaResumption(applicationContext) &&
-                        visualStabilityProvider.isReorderingAllowed,
-            )
+            val model =
+                MediaDataModel(
+                    instanceId = instanceId,
+                    appUid = appUid,
+                    packageName = packageName,
+                    appName = app.toString(),
+                    appIcon = icon,
+                    background = background,
+                    title = song.toString(),
+                    subtitle = artist.toString(),
+                    colorScheme = cachedColorScheme ?: getScheme(artwork, packageName, userId),
+                    notificationActions = actions,
+                    notificationActionsCompressed = actionsToShowInCompact,
+                    playbackStateActions = semanticActions,
+                    outputDevice = device,
+                    clickIntent = clickIntent,
+                    state =
+                        when {
+                            NotificationMediaManager.isPlayingState(state) ->
+                                MediaSessionState.Playing
+                            NotificationMediaManager.isConnectingState(state) ->
+                                MediaSessionState.Buffering
+                            else -> MediaSessionState.Paused
+                        },
+                    durationMs = duration,
+                    positionMs = stablePositionMs ?: position,
+                    canShowSeekbar = canShowSeekbar(currentPlaybackState, metadata),
+                    canBeScrubbed = isSeekAvailable(currentPlaybackState),
+                    canBeDismissed = isClearable,
+                    isActive = active,
+                    isResume = resumption,
+                    resumeAction = resumeAction,
+                    isExplicit = isExplicit,
+                    suggestionData = suggestionData,
+                    token = token,
+                    needsImmediateRemoval =
+                        canBeRemoved() &&
+                            !useMediaResumption(applicationContext) &&
+                            visualStabilityProvider.isReorderingAllowed,
+                )
+            model to position
         }
     }
 
@@ -619,12 +665,8 @@ constructor(
                     ?.let { latestModel ->
                         val newPosition =
                             playbackState?.computeActualPosition(latestModel.durationMs)
-                        updateMediaModelInStateLocked(latestModel) {
-                            if (newPosition != null && newPosition <= latestModel.durationMs) {
-                                it.copy(positionMs = newPosition)
-                            } else {
-                                it
-                            }
+                        if (newPosition != null && newPosition <= latestModel.durationMs) {
+                            updateSessionPosition(instanceId, newPosition)
                         }
                     }
             }

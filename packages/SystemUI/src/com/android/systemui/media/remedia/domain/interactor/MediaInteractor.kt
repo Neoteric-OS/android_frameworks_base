@@ -137,16 +137,41 @@ constructor(
     private val keyguardTransitionInteractor: KeyguardTransitionInteractor,
 ) : MediaInteractor {
 
+    private val sessionModelCache =
+        HashMap<InstanceId, Pair<MediaDataModel, MediaSessionModel>>()
+
     override val sessions: List<MediaSessionModel>
-        get() =
-            repository.currentMedia.mapNotNull {
-                if (it.needsImmediateRemoval) {
-                    hide(it.instanceId, 0, repository.isSwipedAway)
-                    null
-                } else {
-                    toMediaSessionModel(it)
+        get() {
+            val current = repository.currentMedia
+            val result = ArrayList<MediaSessionModel>(current.size)
+            synchronized(sessionModelCache) {
+                for (i in 0 until current.size) {
+                    val dataModel = current[i]
+                    if (dataModel.needsImmediateRemoval) {
+                        hide(dataModel.instanceId, 0, repository.isSwipedAway)
+                    } else {
+                        val cached = sessionModelCache[dataModel.instanceId]
+                        val sessionModel =
+                            if (cached != null && cached.first == dataModel) {
+                                cached.second
+                            } else {
+                                toMediaSessionModel(dataModel).also {
+                                    sessionModelCache[dataModel.instanceId] = dataModel to it
+                                }
+                            }
+                        result.add(sessionModel)
+                    }
+                }
+                if (sessionModelCache.size > result.size) {
+                    val activeKeys = HashSet<InstanceId>(result.size)
+                    for (i in 0 until result.size) {
+                        activeKeys.add(result[i].key)
+                    }
+                    sessionModelCache.keys.retainAll(activeKeys)
                 }
             }
+            return result
+        }
 
     override val currentCarouselIndex: Int
         get() = repository.currentCarouselIndex
@@ -286,7 +311,7 @@ constructor(
                 get() = dataModel.state
 
             override val positionMs: Long
-                get() = dataModel.positionMs
+                get() = repository.getPositionMs(dataModel.instanceId, dataModel.positionMs)
 
             override val durationMs: Long
                 get() = dataModel.durationMs

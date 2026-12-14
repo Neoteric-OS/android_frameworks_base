@@ -34,6 +34,9 @@ import android.widget.FrameLayout
 import androidx.annotation.VisibleForTesting
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.ScrollableDefaults
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement.spacedBy
 import androidx.compose.foundation.layout.Box
@@ -54,19 +57,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.approachLayout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onLayoutRectChanged
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
@@ -75,6 +87,8 @@ import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -128,8 +142,6 @@ import com.android.systemui.media.controls.ui.view.MediaHost
 import com.android.systemui.media.remedia.shared.flag.MediaControlsInComposeFlag
 import com.android.systemui.media.remedia.ui.compose.Media
 import com.android.systemui.media.remedia.ui.compose.MediaPresentationStyle
-import com.android.systemui.media.remedia.ui.compose.MediaUiBehavior
-import com.android.systemui.media.remedia.ui.viewmodel.MediaViewModel
 import com.android.systemui.plugins.qs.QS
 import com.android.systemui.plugins.qs.QSContainerController
 import com.android.systemui.qs.composefragment.SceneKeys.QuickQuickSettings
@@ -147,6 +159,7 @@ import com.android.systemui.qs.panels.ui.compose.EditMode
 import com.android.systemui.qs.panels.ui.compose.QuickQuickSettings
 import com.android.systemui.qs.panels.ui.compose.TileGrid
 import com.android.systemui.qs.shared.ui.QuickSettings.Elements
+import com.android.systemui.qs.shared.ui.QuickSettings.SHARED_MEDIA_PICKER_THRESHOLD
 import com.android.systemui.qs.ui.composable.QuickSettingsShade
 import com.android.systemui.qs.ui.composable.QuickSettingsShade.systemGestureExclusionInShade
 import com.android.systemui.qs.ui.composable.QuickSettingsTheme
@@ -163,6 +176,8 @@ import com.android.systemui.util.println
 import java.io.PrintWriter
 import java.util.function.Consumer
 import javax.inject.Inject
+import kotlin.math.abs
+import kotlin.math.min
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.awaitCancellation
@@ -170,8 +185,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @SuppressLint("ValidFragment")
@@ -201,6 +214,8 @@ constructor(
     private val locationTemp = IntArray(2)
     private var bottomBarPositionInRoot = IntRect(IntOffset(0, 0), 0)
     private var bottomContentPadding by mutableIntStateOf(0)
+    private var allowClosedPreLayout by mutableStateOf(false)
+    private var preMeasurePending = false
     private val containerView: FrameLayoutTouchPassthrough?
         get() = view as? FrameLayoutTouchPassthrough
 
@@ -282,13 +297,19 @@ constructor(
                             .layout { measurable, constraints ->
                                 measurable.measure(constraints).run {
                                     layout(width, height) {
-                                        if (viewModel.isQsVisibleAndAnyShadeExpanded) {
+                                        if (
+                                            viewModel.isQsVisibleAndAnyShadeExpanded ||
+                                                allowClosedPreLayout
+                                        ) {
                                             place(0, 0)
                                         }
                                     }
                                 }
                             }
-                            .graphicsLayer { alpha = viewModel.viewAlpha }
+                            .graphicsLayer {
+                                alpha = viewModel.viewAlpha
+                                compositingStrategy = CompositingStrategy.ModulateAlpha
+                            }
                             .thenIf(!Flags.notificationShadeBlur()) {
                                 Modifier.offset {
                                     IntOffset(
@@ -356,7 +377,7 @@ constructor(
                 synchronizeQsState(
                     sceneState,
                     viewModel.containerViewModel.editModeViewModel.isEditing,
-                    snapshotFlow { viewModel.expansionState }.map { it.progress },
+                    snapshotFlow { viewModel.expansionState.progress },
                 )
             }
             // Normally, the Edit mode will stop if the composable leaves, but if the shade
@@ -379,41 +400,390 @@ constructor(
             }
         }
 
-        SceneTransitionLayout(
-            state = sceneState,
-            modifier = Modifier.fillMaxSize(),
-            debugName = "QuickSettings",
+        val mediaSlotState = remember(viewModel) { MediaOverlaySlotState() }
+        val sharedMediaVisible: () -> Boolean =
+            remember(viewModel) {
+                val state = derivedStateOf {
+                    viewModel.isQsVisibleAndAnyShadeExpanded &&
+                        !viewModel.isEditing &&
+                        (viewModel.qqsMediaVisible ||
+                            (viewModel.qsMediaVisible && viewModel.expansionState.progress > 0f))
+                }
+                val getter: () -> Boolean = { state.value }
+                getter
+            }
+        val sharedMediaExpansion: () -> Float =
+            remember(viewModel) { { viewModel.expansionState.progress } }
+
+        val isQsSettledState =
+            remember(sceneState) {
+                derivedStateOf {
+                    val ts = sceneState.transitionState
+                    ts is TransitionState.Idle && ts.currentScene == QuickSettings
+                }
+            }
+        val isQsSettledGetter: () -> Boolean =
+            remember(isQsSettledState) { { isQsSettledState.value } }
+
+        Box(
+            modifier =
+                Modifier.fillMaxSize().onPlaced { coords ->
+                    if (coords.isAttached) {
+                        mediaSlotState.rootCoordinates = coords
+                    }
+                }
         ) {
-            scene(QuickSettings, alwaysCompose = true) {
-                LaunchedEffect(Unit) { viewModel.onQSOpen() }
-                Element(QuickSettings.rootElementKey, Modifier) { QuickSettingsElement() }
+            SceneTransitionLayout(
+                state = sceneState,
+                modifier = Modifier.fillMaxSize(),
+                debugName = "QuickSettings",
+            ) {
+                scene(QuickSettings, alwaysCompose = true) {
+                    LaunchedEffect(Unit) { viewModel.onQSOpen() }
+                    Element(QuickSettings.rootElementKey, Modifier) {
+                        QuickSettingsElement(
+                            mediaSlotState = mediaSlotState,
+                            isQsSettled = isQsSettledGetter,
+                        )
+                    }
+                }
+
+                scene(QuickQuickSettings, alwaysCompose = true) {
+                    LaunchedEffect(Unit) { viewModel.onQQSOpen() }
+                    // Cannot pass the element modifier in because the top element has a `testTag`
+                    // and this would overwrite it.
+                    Element(QuickQuickSettings.rootElementKey, Modifier) {
+                        QuickQuickSettingsElement(
+                            mediaSlotState = mediaSlotState,
+                            isQsSettled = isQsSettledGetter,
+                        )
+                    }
+                }
+
+                scene(SceneKeys.EditMode) {
+                    Box(Modifier.fillMaxSize()) {
+                        Element(SceneKeys.EditMode.rootElementKey, Modifier) { EditModeElement() }
+                        /*
+                         * This provides the position of the bottom nav bar wrt to the root. As it's
+                         * full screen (and the container view has the same bounds) this can be used to
+                         * filter out touches in this bottom bar, and allow the shade to process them
+                         * if necessary.
+                         */
+                        Spacer(
+                            Modifier
+                                // default debounce 64ms (4+ frames of stability)
+                                .onLayoutRectChanged { bottomBarPositionInRoot = it.boundsInRoot }
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .windowInsetsBottomHeight(WindowInsets.systemBars)
+                        )
+                    }
+                }
             }
 
-            scene(QuickQuickSettings, alwaysCompose = true) {
-                LaunchedEffect(Unit) { viewModel.onQQSOpen() }
-                // Cannot pass the element modifier in because the top element has a `testTag`
-                // and this would overwrite it.
-                Element(QuickQuickSettings.rootElementKey, Modifier) { QuickQuickSettingsElement() }
+            if (MediaControlsInComposeFlag.isEnabled) {
+                MediaOverlay(
+                    viewModel = viewModel,
+                    sceneState = sceneState,
+                    mediaSlotState = mediaSlotState,
+                    sharedMediaVisible = sharedMediaVisible,
+                    sharedMediaExpansion = sharedMediaExpansion,
+                    isQsSettledState = isQsSettledState,
+                    scrollState = scrollState,
+                    onMediaCardsChanged = ::preMeasureComposeViewWhileClosed,
+                )
+            }
+            PreMeasureClosedMediaEffect(
+                viewModel = viewModel,
+                onPreMeasure = ::preMeasureComposeViewWhileClosed,
+            )
+        }
+    }
+
+    @Composable
+    private fun MediaOverlay(
+        viewModel: QSFragmentComposeViewModel,
+        sceneState: SceneTransitionLayoutState,
+        mediaSlotState: MediaOverlaySlotState,
+        sharedMediaVisible: () -> Boolean,
+        sharedMediaExpansion: () -> Float,
+        isQsSettledState: State<Boolean>,
+        scrollState: ScrollState,
+        onMediaCardsChanged: () -> Unit,
+    ) {
+        val lastIdleInQsMedia =
+            remember(viewModel) {
+                object {
+                    var value = sceneState.currentScene != QuickQuickSettings
+                }
+            }
+        val isInQsMedia by
+            remember(viewModel, sceneState) {
+                derivedStateOf {
+                    !viewModel.qqsMediaVisible ||
+                        when (val state = sceneState.transitionState) {
+                            is TransitionState.Idle -> {
+                                (state.currentScene != QuickQuickSettings).also {
+                                    lastIdleInQsMedia.value = it
+                                }
+                            }
+                            is TransitionState.Transition ->
+                                if (!viewModel.qqsMediaInRow) {
+                                    // In portrait, QQS and QS share the same Default presentation
+                                    // style; defer switching dismissible/reveal behavior until idle
+                                    // so progress == 0.85 doesn't recompose Media mid-fling.
+                                    lastIdleInQsMedia.value
+                                } else if (
+                                    state.isTransitioning(QuickQuickSettings, QuickSettings)
+                                ) {
+                                    state.progress > 1f - SHARED_MEDIA_PICKER_THRESHOLD
+                                } else if (
+                                    state.isTransitioning(QuickSettings, QuickQuickSettings)
+                                ) {
+                                    state.progress < SHARED_MEDIA_PICKER_THRESHOLD
+                                } else {
+                                    state.currentScene != QuickQuickSettings
+                                }
+                        }
+                }
+            }
+        val overlayMediaAlphaState =
+            remember(viewModel, sceneState, mediaSlotState) {
+                derivedStateOf {
+                    if (
+                        !viewModel.isQsEnabled ||
+                            viewModel.isEditing ||
+                            !mediaSlotState.hasPlacement ||
+                            (!viewModel.qqsMediaVisible && !viewModel.qsMediaVisible)
+                    ) {
+                        0f
+                    } else {
+                        val state = sceneState.transitionState
+                        val inEditMode =
+                            (state is TransitionState.Idle &&
+                                state.currentScene == SceneKeys.EditMode) ||
+                                (state is TransitionState.Transition &&
+                                    (state.isTransitioning(to = SceneKeys.EditMode) ||
+                                        state.isTransitioning(from = SceneKeys.EditMode)))
+                        if (inEditMode) {
+                            0f
+                        } else if (!viewModel.qqsMediaVisible) {
+                            ((viewModel.expansionState.progress - 0.5f) / 0.5f).coerceIn(0f, 1f)
+                        } else {
+                            1f
+                        }
+                    }
+                }
+            }
+        val isOverlayMediaInteractive by
+            remember(overlayMediaAlphaState) {
+                derivedStateOf { overlayMediaAlphaState.value >= 0.5f }
+            }
+        val isOverlayMediaScrollable by
+            remember(viewModel, overlayMediaAlphaState) {
+                derivedStateOf {
+                    overlayMediaAlphaState.value >= 0.5f &&
+                        viewModel.isQsFullyExpanded &&
+                        !viewModel.isEditing
+                }
+            }
+        val shouldClipToQsViewport by
+            remember(isQsSettledState, scrollState) {
+                derivedStateOf { scrollState.value > 0 || isQsSettledState.value }
+            }
+        val onClosedCardsChanged: () -> Unit =
+            remember(viewModel, onMediaCardsChanged) {
+                {
+                    if (!viewModel.isQsVisibleAndAnyShadeExpanded) {
+                        onMediaCardsChanged()
+                    }
+                }
             }
 
-            scene(SceneKeys.EditMode) {
-                Box(Modifier.fillMaxSize()) {
-                    Element(SceneKeys.EditMode.rootElementKey, Modifier) { EditModeElement() }
-                    /*
-                     * This provides the position of the bottom nav bar wrt to the root. As it's
-                     * full screen (and the container view has the same bounds) this can be used to
-                     * filter out touches in this bottom bar, and allow the shade to process them
-                     * if necessary.
-                     */
-                    Spacer(
-                        Modifier
-                            // default debounce 64ms (4+ frames of stability)
-                            .onLayoutRectChanged { bottomBarPositionInRoot = it.boundsInRoot }
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .windowInsetsBottomHeight(WindowInsets.systemBars)
+        // Single permanent Media instance hosted as a sibling of SceneTransitionLayout so
+        // HorizontalPager is never detached/re-attached via movableContentOf (eliminating
+        // LookaheadPassDelegate crashes and 9-13ms subcomposition spikes) and never
+        // duplicated (eliminating cold-draw bottom-of-QS stutters and preserving ripples).
+        val horizontalMarginPx = with(LocalDensity.current) { qsHorizontalMargin().roundToPx() }
+        val layoutDirection = LocalLayoutDirection.current
+        Box(
+            modifier =
+                Modifier.fillMaxWidth()
+                    .clipToBounds()
+                    .layout { measurable, constraints ->
+                        val viewportHeight =
+                            if (
+                                shouldClipToQsViewport &&
+                                    mediaSlotState.qsViewportBottomPx > 0
+                            ) {
+                                min(
+                                    mediaSlotState.qsViewportBottomPx,
+                                    constraints.maxHeight,
+                                )
+                            } else {
+                                constraints.maxHeight
+                            }
+                        val placeable =
+                            measurable.measure(
+                                constraints.copy(minHeight = 0, maxHeight = Int.MAX_VALUE)
+                            )
+                        layout(constraints.maxWidth, viewportHeight) {
+                            placeable.place(0, 0)
+                        }
+                    }
+        ) {
+            val useQsMedia = isInQsMedia
+            val presentationStyle =
+                if (!useQsMedia && viewModel.qqsMediaInRow) {
+                    MediaPresentationStyle.Compressed
+                } else {
+                    MediaPresentationStyle.Default
+                }
+            Box(
+                modifier =
+                    Modifier.layout { measurable, constraints ->
+                            val slotW = mediaSlotState.width
+                            val targetWidth =
+                                if (slotW > 0) {
+                                    min(slotW, constraints.maxWidth)
+                                } else {
+                                    (constraints.maxWidth - 2 * horizontalMarginPx)
+                                        .coerceAtLeast(0)
+                                }
+                            val placeable =
+                                measurable.measure(
+                                    constraints.copy(
+                                        minWidth = targetWidth,
+                                        maxWidth = targetWidth,
+                                        minHeight = 0,
+                                        maxHeight = Int.MAX_VALUE,
+                                    )
+                                )
+                            layout(placeable.width, placeable.height) {
+                                placeable.place(0, 0)
+                            }
+                        }
+                        .thenIf(presentationStyle == MediaPresentationStyle.Compressed) {
+                            Modifier.height {
+                                lerp(
+                                        Media.COMPRESSED_HEIGHT,
+                                        Media.DEFAULT_HEIGHT,
+                                        sharedMediaExpansion(),
+                                    )
+                                    .roundToPx()
+                            }
+                        }
+                        .onSizeChanged {
+                            if (
+                                it.height > 0 &&
+                                    presentationStyle == MediaPresentationStyle.Default
+                            ) {
+                                mediaSlotState.measuredHeightPx = it.height
+                            }
+                        }
+                        .graphicsLayer {
+                            val alphaVal = overlayMediaAlphaState.value
+                            alpha = alphaVal
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                            val settled = isQsSettledState.value
+                            translationX =
+                                if (settled) {
+                                    mediaSlotState.x.fastRoundToInt().toFloat()
+                                } else {
+                                    mediaSlotState.x
+                                }
+                            val rawY =
+                                if (mediaSlotState.inQs) {
+                                    mediaSlotState.baseY -
+                                        scrollState.value +
+                                        viewModel.qsScrollTranslationY
+                                } else {
+                                    mediaSlotState.baseY
+                                }
+                            translationY =
+                                if (settled) {
+                                    rawY.fastRoundToInt().toFloat()
+                                } else {
+                                    rawY
+                                }
+                        }
+                        .thenIf(!isOverlayMediaInteractive) { Modifier.gesturesDisabled() }
+                        .scrollable(
+                            state = scrollState,
+                            orientation = Orientation.Vertical,
+                            enabled = isOverlayMediaScrollable,
+                            reverseDirection =
+                                ScrollableDefaults.reverseDirection(
+                                    layoutDirection,
+                                    Orientation.Vertical,
+                                    reverseScrolling = false,
+                                ),
+                        )
+            ) {
+                Media(
+                    viewModelFactory = viewModel.mediaViewModelFactory,
+                    presentationStyle = presentationStyle,
+                    behavior =
+                        if (useQsMedia) {
+                            viewModel.qsMediaUiBehavior
+                        } else {
+                            viewModel.qqsMediaUiBehavior
+                        },
+                    onDismissed = viewModel::onMediaSwipeToDismiss,
+                    modifier = Modifier,
+                    visible = sharedMediaVisible,
+                    location = if (useQsMedia) Media.Location.QS else Media.Location.SHADE,
+                    expansion = sharedMediaExpansion,
+                    onCardsChanged = onClosedCardsChanged,
+                )
+            }
+        }
+    }
+
+    private fun preMeasureComposeViewWhileClosed() {
+        if (preMeasurePending) return
+        val composeView = containerView?.getChildAt(0) as? ComposeView ?: return
+        preMeasurePending = true
+        composeView.post {
+            preMeasurePending = false
+            if (
+                !::viewModel.isInitialized ||
+                    viewModel.isQsVisibleAndAnyShadeExpanded ||
+                    !composeView.isAttachedToWindow ||
+                    composeView.width <= 0 ||
+                    composeView.height <= 0
+            ) {
+                return@post
+            }
+            val widthSpec =
+                View.MeasureSpec.makeMeasureSpec(composeView.width, View.MeasureSpec.EXACTLY)
+            val heightSpec =
+                View.MeasureSpec.makeMeasureSpec(composeView.height, View.MeasureSpec.EXACTLY)
+            allowClosedPreLayout = true
+            Snapshot.sendApplyNotifications()
+            try {
+                composeView.measure(widthSpec, heightSpec)
+                composeView.layout(
+                    composeView.left,
+                    composeView.top,
+                    composeView.right,
+                    composeView.bottom,
+                )
+                // If mediaSlotState.measuredHeightPx or width updated during the first pass,
+                // run one more measure+layout so QuickQuickSettingsElement, viewModel.qqsHeight,
+                // and HorizontalCenteredHeroCarousel keylines/maskRects settle completely before
+                // the next pull-down or QQS->QS expansion.
+                if (composeView.isLayoutRequested) {
+                    composeView.measure(widthSpec, heightSpec)
+                    composeView.layout(
+                        composeView.left,
+                        composeView.top,
+                        composeView.right,
+                        composeView.bottom,
                     )
                 }
+            } finally {
+                allowClosedPreLayout = false
             }
         }
     }
@@ -594,6 +964,14 @@ constructor(
         viewModel.isSmallScreen = isFullWidth
     }
 
+    override fun getHeaderHeight(): Int {
+        return if (::viewModel.isInitialized && viewModel.qqsHeight > 1) {
+            viewModel.qqsHeight
+        } else {
+            super.getHeaderHeight()
+        }
+    }
+
     override fun getHeaderTop(): Int {
         return qqsPositionOnRoot.top
     }
@@ -614,7 +992,11 @@ constructor(
     }
 
     override fun isHeaderShown(): Boolean {
-        return qqsVisible.value
+        return qqsVisible.value &&
+            ::viewModel.isInitialized &&
+            viewModel.isQsVisibleAndAnyShadeExpanded &&
+            !viewModel.isQsFullyExpanded &&
+            view?.isShown == true
     }
 
     override fun setQSContentPaddingBottom(padding: Int) {
@@ -631,10 +1013,15 @@ constructor(
     private fun setListenerCollections() {
         lifecycleScope.launch {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                var lastScrollY = -1
                 var lastQqsHeight = -1
                 var lastQqsMediaVisible: Boolean? = null
                 this@QSFragmentCompose.view?.setSnapshotBinding {
-                    scrollListener.value?.onQsPanelScrollChanged(scrollState.value)
+                    val currentScrollY = scrollState.value
+                    if (lastScrollY != currentScrollY) {
+                        lastScrollY = currentScrollY
+                        scrollListener.value?.onQsPanelScrollChanged(currentScrollY)
+                    }
                     if (lastQqsMediaVisible != viewModel.qqsMediaVisible) {
                         lastQqsMediaVisible = viewModel.qqsMediaVisible
                         collapsedMediaVisibilityChangedListener.value?.accept(
@@ -675,7 +1062,11 @@ constructor(
     }
 
     @Composable
-    private fun ContentScope.QuickQuickSettingsElement(modifier: Modifier = Modifier) {
+    private fun ContentScope.QuickQuickSettingsElement(
+        mediaSlotState: MediaOverlaySlotState,
+        isQsSettled: () -> Boolean,
+        modifier: Modifier = Modifier,
+    ) {
         val qqsPadding = viewModel.qqsHeaderHeight
         val bottomPadding = viewModel.qqsBottomPadding
         DisposableEffect(Unit) {
@@ -683,7 +1074,7 @@ constructor(
 
             onDispose { qqsVisible.value = false }
         }
-        val squishiness by
+        val squishinessState =
             viewModel.quickQuickSettingsViewModel.squishinessViewModel.squishiness
                 .collectAsStateWithLifecycle()
 
@@ -699,14 +1090,21 @@ constructor(
                                 leftFromRoot + coordinates.size.width,
                                 topFromRoot + coordinates.size.height,
                             )
-                            if (squishiness == 1f) {
+                            if (squishinessState.value == 1f) {
                                 viewModel.qqsHeight = coordinates.size.height
+                            }
+                        }
+                        .onSizeChanged { size ->
+                            if (squishinessState.value == 1f && size.height > 0) {
+                                viewModel.qqsHeight = size.height
                             }
                         }
                         // Use an approach layout to determien the height without squishiness, as
                         // that's the value that NPVC and QuickSettingsController care about
                         // (measured height).
-                        .approachLayout(isMeasurementApproachInProgress = { squishiness < 1f }) {
+                        .approachLayout(
+                            isMeasurementApproachInProgress = { squishinessState.value < 1f }
+                        ) {
                             measurable,
                             constraints ->
                             viewModel.qqsHeight = lookaheadSize.height
@@ -720,13 +1118,14 @@ constructor(
                 // listen if we are visible and not fully expanded
                 val isListening: () -> Boolean =
                     remember(viewModel) {
-                            derivedStateOf {
-                                viewModel.isQsVisibleAndAnyShadeExpanded &&
-                                    viewModel.expansionState.progress < 1f &&
-                                    !viewModel.isEditing
-                            }
+                        val state = derivedStateOf {
+                            viewModel.isQsVisibleAndAnyShadeExpanded &&
+                                viewModel.expansionState.progress < 1f &&
+                                !viewModel.isEditing
                         }
-                        .let { state -> { state.value } }
+                        val getter: () -> Boolean = { state.value }
+                        getter
+                    }
                 val Tiles =
                     @Composable {
                         QuickQuickSettings(
@@ -750,12 +1149,13 @@ constructor(
                                     } else {
                                         MediaPresentationStyle.Default
                                     },
-                                onSwipeToDismiss = viewModel::onMediaSwipeToDismiss,
-                                mediaViewModelFactory = viewModel.mediaViewModelFactory,
-                                behavior = viewModel.qqsMediaUiBehavior,
-                                visible = isListening,
-                                location = Media.Location.SHADE,
                                 expansion = { viewModel.expansionState.progress },
+                                mediaSlotState = mediaSlotState,
+                                inQs = false,
+                                isQsSettled = isQsSettled,
+                                isQsScrolling = { scrollState.isScrollInProgress },
+                                scrollY = { 0f },
+                                scrollTranslationY = { 0f },
                             )
                         }
                     }
@@ -789,7 +1189,11 @@ constructor(
     }
 
     @Composable
-    private fun ContentScope.QuickSettingsElement(modifier: Modifier = Modifier) {
+    private fun ContentScope.QuickSettingsElement(
+        mediaSlotState: MediaOverlaySlotState,
+        isQsSettled: () -> Boolean,
+        modifier: Modifier = Modifier,
+    ) {
         val qqsPadding = viewModel.qqsHeaderHeight
         val qsExtraPadding = dimensionResource(R.dimen.qs_panel_padding_top)
         Column(
@@ -799,7 +1203,22 @@ constructor(
                 )
         ) {
             if (viewModel.isQsEnabled) {
-                Element(Elements.QuickSettingsContent, modifier = Modifier.weight(1f)) {
+                Element(
+                    Elements.QuickSettingsContent,
+                    modifier =
+                        Modifier.weight(1f).onPlaced { coords ->
+                            if (
+                                coords.isAttached &&
+                                    (isQsSettled() || mediaSlotState.qsViewportBottomPx == 0)
+                            ) {
+                                val pos = mediaSlotState.localPosition(coords)
+                                val newBottom = (pos.y + coords.size.height).fastRoundToInt()
+                                if (mediaSlotState.qsViewportBottomPx != newBottom) {
+                                    mediaSlotState.qsViewportBottomPx = newBottom
+                                }
+                            }
+                        },
+                ) {
                     // scrollState never changes
                     LaunchedEffect(Unit) {
                         snapshotFlow { viewModel.isQsFullyCollapsed }
@@ -813,18 +1232,20 @@ constructor(
                     Column(
                         modifier =
                             Modifier.fillMaxSize()
-                                .onPlaced { coordinates ->
-                                    val positionOnScreen = coordinates.positionOnScreen()
-                                    val left = positionOnScreen.x
-                                    val right = left + coordinates.size.width
-                                    val top = positionOnScreen.y
-                                    val bottom = top + coordinates.size.height
-                                    viewModel.applyNewQsScrollerBounds(
-                                        left = left,
-                                        top = top,
-                                        right = right,
-                                        bottom = bottom,
-                                    )
+                                .thenIf(!MediaControlsInComposeFlag.isEnabled) {
+                                    Modifier.onPlaced { coordinates ->
+                                        val positionOnScreen = coordinates.positionOnScreen()
+                                        val left = positionOnScreen.x
+                                        val right = left + coordinates.size.width
+                                        val top = positionOnScreen.y
+                                        val bottom = top + coordinates.size.height
+                                        viewModel.applyNewQsScrollerBounds(
+                                            left = left,
+                                            top = top,
+                                            right = right,
+                                            bottom = bottom,
+                                        )
+                                    }
                                 }
                                 .offset {
                                     IntOffset(
@@ -843,7 +1264,11 @@ constructor(
                         )
                         val BrightnessSlider: @Composable () -> Unit = {
                             Element(Elements.BrightnessSlider, modifier = modifier) {
-                                BrightnessSlider(viewModel, layoutState)
+                                BrightnessSlider(
+                                    viewModel = viewModel,
+                                    layoutState = layoutState,
+                                    isScrolling = { scrollState.isScrollInProgress },
+                                )
                             }
                         }
                         // When always compose is false, this will always be true, and
@@ -852,15 +1277,16 @@ constructor(
                         // listen if QS is visible AND we are not fully collapsed.
                         val isListening: () -> Boolean =
                             remember(viewModel) {
-                                    derivedStateOf {
-                                        viewModel.isQsVisibleAndAnyShadeExpanded &&
-                                            viewModel.expansionState.progress >
-                                                QSFragmentComposeViewModel.QS_LISTENING_THRESHOLD &&
-                                            !viewModel.isEditing &&
-                                            !viewModel.isStackScrollerOverscrolling
-                                    }
+                                val state = derivedStateOf {
+                                    viewModel.isQsVisibleAndAnyShadeExpanded &&
+                                        viewModel.expansionState.progress >
+                                            QSFragmentComposeViewModel.QS_LISTENING_THRESHOLD &&
+                                        !viewModel.isEditing &&
+                                        !viewModel.isStackScrollerOverscrolling
                                 }
-                                .let { state -> { state.value } }
+                                val getter: () -> Boolean = { state.value }
+                                getter
+                            }
                         val TileGrid =
                             @Composable {
                                 Box {
@@ -878,13 +1304,14 @@ constructor(
                                 if (viewModel.qsMediaVisible) {
                                     MediaObject(
                                         mediaHost = viewModel.qsMediaHost,
-                                        mediaViewModelFactory = viewModel.mediaViewModelFactory,
                                         mediaPresentationStyle = MediaPresentationStyle.Default,
-                                        onSwipeToDismiss = viewModel::onMediaSwipeToDismiss,
-                                        behavior = viewModel.qsMediaUiBehavior,
-                                        visible = isListening,
-                                        location = Media.Location.QS,
                                         expansion = { viewModel.expansionState.progress },
+                                        mediaSlotState = mediaSlotState,
+                                        inQs = true,
+                                        isQsSettled = isQsSettled,
+                                        isQsScrolling = { scrollState.isScrollInProgress },
+                                        scrollY = { scrollState.value.toFloat() },
+                                        scrollTranslationY = { viewModel.qsScrollTranslationY },
                                     )
                                 }
                             }
@@ -929,34 +1356,55 @@ constructor(
     private fun BrightnessSlider(
         viewModel: QSFragmentComposeViewModel,
         layoutState: SceneTransitionLayoutState,
+        isScrolling: () -> Boolean = { false },
     ) {
-        Box(
-            Modifier.systemGestureExclusionInShade(
-                enabled = {
-                    /*
-                     * While we are transitioning into QS (either from QQS
-                     * or from gone), the global position of the brightness
-                     * slider will change in every frame. This causes
-                     * the modifier to send a new gesture exclusion
-                     * rectangle on every frame. Instead, only apply the
-                     * modifier when this is settled.
-                     */
-                    layoutState.transitionState is TransitionState.Idle &&
-                        viewModel.isNotTransitioning
-                }
-            )
-        ) {
+        Box {
             AlwaysDarkMode {
+                val defaultContainerColor = ContainerColors.defaultContainerColor
+                val containerColors =
+                    remember(defaultContainerColor) {
+                        ContainerColors(Color.Transparent, defaultContainerColor)
+                    }
                 BrightnessSliderContainer(
                     viewModel = viewModel.containerViewModel.brightnessSliderViewModel,
-                    containerColors =
-                        ContainerColors(
-                            Color.Transparent,
-                            ContainerColors.defaultContainerColor,
-                        ),
+                    containerColors = containerColors,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+            BrightnessSliderGestureExclusion(
+                viewModel = viewModel,
+                layoutState = layoutState,
+                isScrolling = isScrolling,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
+    }
+
+    @Composable
+    private fun BrightnessSliderGestureExclusion(
+        viewModel: QSFragmentComposeViewModel,
+        layoutState: SceneTransitionLayoutState,
+        isScrolling: () -> Boolean,
+        modifier: Modifier = Modifier,
+    ) {
+        val currentIsScrolling by rememberUpdatedState(isScrolling)
+        val exclusionEnabled by
+            remember(layoutState, viewModel) {
+                derivedStateOf {
+                    /*
+                     * While we are transitioning into QS (either from QQS
+                     * or from gone) or scrolling QS, the global position of
+                     * the brightness slider changes on every frame. This causes
+                     * the modifier to send a new gesture exclusion rectangle
+                     * via IPC on every frame. Only apply it when settled.
+                     */
+                    layoutState.transitionState is TransitionState.Idle &&
+                        viewModel.isNotTransitioning &&
+                        !currentIsScrolling()
+                }
+            }
+        if (exclusionEnabled) {
+            Spacer(modifier.systemGestureExclusionInShade(enabled = { true }))
         }
     }
 
@@ -1100,33 +1548,36 @@ private suspend fun synchronizeQsState(
         var currentTransition: ExpansionTransition? = null
 
         fun snapTo(scene: SceneKey) {
-            state.snapTo(scene)
+            if (currentTransition != null || state.currentScene != scene) {
+                state.snapTo(scene)
+            }
             currentTransition = null
         }
 
-        editMode.combine(expansion, ::Pair).collectLatest { (editMode, progress) ->
-            if (editMode && state.currentScene != SceneKeys.EditMode) {
+        editMode.collectLatest { isEditing ->
+            if (isEditing && state.currentScene != SceneKeys.EditMode) {
                 state.setTargetScene(SceneKeys.EditMode, animationScope)?.second?.join()
-            } else if (!editMode && state.currentScene == SceneKeys.EditMode) {
+            } else if (!isEditing && state.currentScene == SceneKeys.EditMode) {
                 state.setTargetScene(SceneKeys.QuickSettings, animationScope)?.second?.join()
             }
-            if (!editMode) {
-                when (progress) {
-                    0f -> snapTo(QuickQuickSettings)
-                    1f -> snapTo(QuickSettings)
-                    else -> {
-                        val transition = currentTransition
-                        if (transition != null) {
-                            transition.progress = progress
-                            return@collectLatest
+            if (!isEditing) {
+                expansion.collect { progress ->
+                    when (progress) {
+                        0f -> snapTo(QuickQuickSettings)
+                        1f -> snapTo(QuickSettings)
+                        else -> {
+                            val transition = currentTransition
+                            if (transition != null) {
+                                transition.progress = progress
+                            } else {
+                                val newTransition =
+                                    ExpansionTransition(progress).also { currentTransition = it }
+                                state.startTransitionImmediately(
+                                    animationScope = animationScope,
+                                    transition = newTransition,
+                                )
+                            }
                         }
-
-                        val newTransition =
-                            ExpansionTransition(progress).also { currentTransition = it }
-                        state.startTransitionImmediately(
-                            animationScope = animationScope,
-                            transition = newTransition,
-                        )
                     }
                 }
             }
@@ -1226,11 +1677,22 @@ private class FrameLayoutTouchPassthrough(
         get() = _clipData.value
         set(value) {
             if (_clipData.value != value) {
+                val wasEffective = isClipEffective(_clipData.value)
                 _clipData.value = value
                 dirtyClipData = true
-                invalidate()
+                if (wasEffective || isClipEffective(value)) {
+                    invalidate()
+                }
             }
         }
+
+    private fun isClipEffective(data: Pair<Boolean, NotificationScrimClipParams>): Boolean {
+        val (enabled, params) = data
+        return enabled &&
+            params.top < height + translationY &&
+            params.bottom > translationY &&
+            params.bottom > params.top
+    }
 
     var qsVisible: Boolean = false
         set(value) {
@@ -1273,9 +1735,23 @@ private class FrameLayoutTouchPassthrough(
             dirtyClipData = false
             updateClippingPath()
         }
-        if (!currentClippingPath.isEmpty) {
+        if (
+            !currentClippingPath.isEmpty &&
+                clipParams.top < height + translationY &&
+                clipParams.bottom > translationY &&
+                clipParams.bottom > clipParams.top
+        ) {
             canvas.translate(0f, -translationY)
-            canvas.clipOutPath(currentClippingPath)
+            if (clipParams.radius <= 0) {
+                canvas.clipOutRect(
+                    (-clipParams.leftInset).toFloat(),
+                    clipParams.top.toFloat(),
+                    (width + clipParams.rightInset).toFloat(),
+                    clipParams.bottom.toFloat(),
+                )
+            } else {
+                canvas.clipOutPath(currentClippingPath)
+            }
             canvas.translate(0f, translationY)
         }
         if (qsVisible) {
@@ -1382,16 +1858,70 @@ private interface CanScrollQs {
 }
 
 @Composable
+private fun PreMeasureClosedMediaEffect(
+    viewModel: QSFragmentComposeViewModel,
+    onPreMeasure: () -> Unit,
+) {
+    val qqsMediaVisible = viewModel.qqsMediaVisible
+    val qsMediaVisible = viewModel.qsMediaVisible
+    LaunchedEffect(qqsMediaVisible, qsMediaVisible) {
+        if (!viewModel.isQsVisibleAndAnyShadeExpanded) {
+            onPreMeasure()
+        }
+    }
+}
+
+private class MediaOverlaySlotState {
+    var rootCoordinates: LayoutCoordinates? = null
+    var x: Float by mutableFloatStateOf(0f)
+    var baseY: Float by mutableFloatStateOf(0f)
+    var width: Int by mutableIntStateOf(0)
+    var inQs: Boolean by mutableStateOf(false)
+    var hasPlacement: Boolean by mutableStateOf(false)
+    var measuredHeightPx: Int by mutableIntStateOf(0)
+    var qsViewportBottomPx: Int by mutableIntStateOf(0)
+
+    fun localPosition(coords: LayoutCoordinates): Offset {
+        val root = rootCoordinates
+        return if (root != null && root.isAttached) {
+            runCatching { root.localPositionOf(coords, Offset.Zero) }
+                .getOrElse { coords.positionInRoot() }
+        } else {
+            coords.positionInRoot()
+        }
+    }
+
+    fun updatePlacement(x: Float, baseY: Float, width: Int, inQs: Boolean) {
+        if (!this.hasPlacement || abs(this.x - x) > 0.01f) {
+            this.x = x
+        }
+        if (!this.hasPlacement || abs(this.baseY - baseY) > 0.01f) {
+            this.baseY = baseY
+        }
+        if (width > 0 && this.width != width) {
+            this.width = width
+        }
+        if (this.inQs != inQs) {
+            this.inQs = inQs
+        }
+        if (!this.hasPlacement) {
+            this.hasPlacement = true
+        }
+    }
+}
+
+@Composable
 private fun ContentScope.MediaObject(
     mediaHost: MediaHost,
     modifier: Modifier = Modifier,
-    mediaViewModelFactory: MediaViewModel.Factory,
     mediaPresentationStyle: MediaPresentationStyle,
-    onSwipeToDismiss: () -> Unit,
-    behavior: MediaUiBehavior,
-    visible: () -> Boolean,
-    location: Media.Location,
     expansion: () -> Float,
+    mediaSlotState: MediaOverlaySlotState,
+    inQs: Boolean,
+    isQsSettled: () -> Boolean,
+    isQsScrolling: () -> Boolean,
+    scrollY: () -> Float,
+    scrollTranslationY: () -> Float,
 ) {
     if (MediaControlsInComposeFlag.isEnabled) {
         Element(
@@ -1399,19 +1929,48 @@ private fun ContentScope.MediaObject(
             modifier =
                 modifier.thenIf(mediaPresentationStyle == MediaPresentationStyle.Compressed) {
                     Modifier.height {
-                        lerp(Media.COMPRESSED_HEIGHT, Media.DEFAULT_HEIGHT, expansion()).roundToPx()
+                        lerp(Media.COMPRESSED_HEIGHT, Media.DEFAULT_HEIGHT, expansion())
+                            .roundToPx()
                     }
                 },
         ) {
-            Media(
-                viewModelFactory = mediaViewModelFactory,
-                presentationStyle = mediaPresentationStyle,
-                behavior = behavior,
-                onDismissed = onSwipeToDismiss,
-                modifier = Modifier,
-                visible = visible,
-                location = location,
-                expansion = expansion,
+            Spacer(
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .height {
+                            if (mediaPresentationStyle == MediaPresentationStyle.Compressed) {
+                                lerp(Media.COMPRESSED_HEIGHT, Media.DEFAULT_HEIGHT, expansion())
+                                    .roundToPx()
+                            } else {
+                                val measured = mediaSlotState.measuredHeightPx
+                                if (measured > 0) measured else Media.DEFAULT_HEIGHT.roundToPx()
+                            }
+                        }
+                        .onGloballyPositioned { coords ->
+                            if (!coords.isAttached) return@onGloballyPositioned
+                            if (
+                                inQs &&
+                                    isQsSettled() &&
+                                    isQsScrolling() &&
+                                    mediaSlotState.hasPlacement &&
+                                    mediaSlotState.inQs
+                            ) {
+                                return@onGloballyPositioned
+                            }
+                            val pos = mediaSlotState.localPosition(coords)
+                            val baseY =
+                                if (inQs) {
+                                    pos.y + scrollY() - scrollTranslationY()
+                                } else {
+                                    pos.y
+                                }
+                            mediaSlotState.updatePlacement(
+                                x = pos.x,
+                                baseY = baseY,
+                                width = coords.size.width,
+                                inQs = inQs,
+                            )
+                        }
             )
         }
     } else {

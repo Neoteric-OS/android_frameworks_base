@@ -407,14 +407,18 @@ fun BrightnessSliderContainer(
         )
     val overriddenByAppState by viewModel.brightnessOverriddenByWindow.collectAsStateWithLifecycle()
     var dragging by remember { mutableStateOf(false) }
-    var enabled by remember { mutableStateOf(false) }
+    var enabled by remember { mutableStateOf(true) }
 
     DisposableEffectWithLifecycle(Unit) {
-        enabled = true
+        if (!enabled) {
+            enabled = true
+        }
         onDispose {
-            dragging = false
-            viewModel.setIsDragging(false)
-            enabled = false
+            if (dragging) {
+                dragging = false
+                viewModel.setIsDragging(false)
+                enabled = false
+            }
         }
     }
 

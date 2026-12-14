@@ -22,6 +22,7 @@ import com.android.compose.animation.scene.ElementKey
 import com.android.compose.animation.scene.HighestZIndexContentPicker
 import com.android.compose.animation.scene.ValueKey
 import com.android.compose.animation.scene.content.state.TransitionState
+import com.android.systemui.qs.composefragment.SceneKeys
 import com.android.systemui.qs.pipeline.shared.TileSpec
 import com.android.systemui.scene.shared.model.Scenes.QuickSettings
 import com.android.systemui.scene.shared.model.Scenes.Shade
@@ -36,7 +37,11 @@ object QuickSettings {
         val BrightnessSlider = ElementKey("BrightnessSlider")
 
         fun TileSpec.toElementKey() =
-            ElementKey(this.spec, TileIdentity(this), contentPicker = SharedQsTileContentPicker)
+            ElementKey(
+                this.spec,
+                TileIdentity(this),
+                contentPicker = SharedQsElementContentPicker,
+            )
 
         val TileElementMatcher = ElementKey.withIdentity { it is TileIdentity }
 
@@ -61,30 +66,82 @@ object QuickSettings {
      */
     const val SHARED_TILE_PICKER_THRESHOLD = 0.05f
 
-    private object SharedQsTileContentPicker : ElementContentPicker {
-        override fun contentDuringTransition(
-            element: ElementKey,
-            transition: TransitionState.Transition,
-            fromContentZIndex: Long,
-            toContentZIndex: Long,
-        ): ContentKey {
-            return when {
-                transition.isTransitioning(Shade, QuickSettings) &&
-                    transition.progress > 1f - SHARED_TILE_PICKER_THRESHOLD -> QuickSettings
+    /**
+     * Hand off the shared media carousel slightly earlier than shared tiles and footer actions so
+     * media re-attachment, footer cold draw (0.90), and shared tile handoff (0.95) do not collide
+     * on the same frame at the bottom of QS.
+     */
+    const val SHARED_MEDIA_PICKER_THRESHOLD = 0.15f
 
-                transition.isTransitioning(QuickSettings, Shade) &&
-                    transition.progress < SHARED_TILE_PICKER_THRESHOLD -> QuickSettings
+    val SharedQsElementContentPicker: ElementContentPicker =
+        object : ElementContentPicker {
+            override fun contentDuringTransition(
+                element: ElementKey,
+                transition: TransitionState.Transition,
+                fromContentZIndex: Long,
+                toContentZIndex: Long,
+            ): ContentKey {
+                return when {
+                    transition.isTransitioning(Shade, QuickSettings) &&
+                        transition.progress > 1f - SHARED_TILE_PICKER_THRESHOLD -> QuickSettings
 
-                else ->
-                    HighestZIndexContentPicker.contentDuringTransition(
-                        element,
-                        transition,
-                        fromContentZIndex,
-                        toContentZIndex,
-                    )
+                    transition.isTransitioning(QuickSettings, Shade) &&
+                        transition.progress < SHARED_TILE_PICKER_THRESHOLD -> QuickSettings
+
+                    transition.isTransitioning(
+                        SceneKeys.QuickQuickSettings,
+                        SceneKeys.QuickSettings,
+                    ) && transition.progress > 1f - SHARED_TILE_PICKER_THRESHOLD ->
+                        SceneKeys.QuickSettings
+
+                    transition.isTransitioning(
+                        SceneKeys.QuickSettings,
+                        SceneKeys.QuickQuickSettings,
+                    ) && transition.progress < SHARED_TILE_PICKER_THRESHOLD ->
+                        SceneKeys.QuickSettings
+
+                    else ->
+                        HighestZIndexContentPicker.contentDuringTransition(
+                            element,
+                            transition,
+                            fromContentZIndex,
+                            toContentZIndex,
+                        )
+                }
             }
         }
-    }
+
+    val SharedQsMediaContentPicker: ElementContentPicker =
+        object : ElementContentPicker {
+            override fun contentDuringTransition(
+                element: ElementKey,
+                transition: TransitionState.Transition,
+                fromContentZIndex: Long,
+                toContentZIndex: Long,
+            ): ContentKey {
+                return when {
+                    transition.isTransitioning(
+                        SceneKeys.QuickQuickSettings,
+                        SceneKeys.QuickSettings,
+                    ) && transition.progress > 1f - SHARED_MEDIA_PICKER_THRESHOLD ->
+                        SceneKeys.QuickSettings
+
+                    transition.isTransitioning(
+                        SceneKeys.QuickSettings,
+                        SceneKeys.QuickQuickSettings,
+                    ) && transition.progress < SHARED_MEDIA_PICKER_THRESHOLD ->
+                        SceneKeys.QuickSettings
+
+                    else ->
+                        SharedQsElementContentPicker.contentDuringTransition(
+                            element,
+                            transition,
+                            fromContentZIndex,
+                            toContentZIndex,
+                        )
+                }
+            }
+        }
 }
 
 private data class TileIdentity(val spec: TileSpec)
