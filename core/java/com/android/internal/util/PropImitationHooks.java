@@ -155,6 +155,12 @@ public class PropImitationHooks {
             "com.proximabeta.mf.uamo"
     );
 
+    // Packages to spoof for PI
+    private static final Set<String> packagesToChangePI = Set.of(
+            PACKAGE_GMS,
+            PACKAGE_FINSKY
+    );
+
     static {
         propsToChangePixelXL = new HashMap<>();
         propsToChangePixelXL.put("BRAND", "google");
@@ -252,8 +258,11 @@ public class PropImitationHooks {
          * Set Stock Fingerprint for ARCore
          * Set custom model for Netflix
          */
-        if (sIsGms || sIsFinsky) {
-            if (!android.os.Process.isIsolated()) {
+        if (packagesToChangePI.contains(packageName)) {
+            if (packageName.equals(PACKAGE_GMS) && !processName.equals(PROCESS_GMS_UNSTABLE)) {
+                return;
+            }
+            if (!Process.isIsolated()) {
                 setPlayIntegrityProps(context);
             } else {
                 dlog("Not setting Play Integrity props in isolated process");
@@ -333,7 +342,7 @@ public class PropImitationHooks {
 
     private static void setPlayIntegrityProps(Context context) {
         // Guard: isolated processes cannot access content providers (Settings.*).
-        if (android.os.Process.isIsolated()) {
+        if (Process.isIsolated()) {
             dlog("Skipping setPlayIntegrityProps in isolated process");
             return;
         }
