@@ -16,6 +16,9 @@ public class HideAppListUtils {
         SET
     }
 
+    // Guards against re-entrant getApps() recursion via ContentResolver causing StackOverflowError on system_server restart.
+    private static final ThreadLocal<Boolean> IN_GET_APPS = new ThreadLocal<>();
+
     private static boolean isBootCompleted() {
         return SystemProperties.getBoolean("sys.boot_completed", false);
     }
@@ -50,17 +53,28 @@ public class HideAppListUtils {
             return new HashSet<>();
         }
 
-        String apps = "";
-        try {
-            apps = Settings.Secure.getString(cr, Settings.Secure.HIDE_APPLIST);
-        } catch (IllegalStateException e) {
+        if (Boolean.TRUE.equals(IN_GET_APPS.get())) {
             return new HashSet<>();
         }
-        if (apps != null && !apps.isEmpty() && !apps.equals(",")) {
-            return new HashSet<>(Arrays.asList(apps.split(",")));
-        }
 
-        return new HashSet<>();
+        IN_GET_APPS.set(Boolean.TRUE);
+        try {
+            String apps = "";
+            try {
+                apps = Settings.Secure.getString(cr, Settings.Secure.HIDE_APPLIST);
+            } catch (IllegalStateException | NullPointerException | SecurityException e) {
+                // Return empty to retry later when SettingsProvider or caller AMS state isn't ready yet.
+                return new HashSet<>();
+            }
+
+            Set<String> result = new HashSet<>();
+            if (apps != null && !apps.isEmpty() && !apps.equals(",")) {
+                result.addAll(Arrays.asList(apps.split(",")));
+            }
+            return result;
+        } finally {
+            IN_GET_APPS.remove();
+        }
     }
 
     private static void putAppsForUser(

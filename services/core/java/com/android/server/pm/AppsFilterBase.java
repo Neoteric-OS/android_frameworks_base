@@ -344,11 +344,11 @@ public abstract class AppsFilterBase implements AppsFilterSnapshot {
      */
     public static boolean shouldHideFromUid(@NonNull Computer snapshot, int callingUid,
             @Nullable String targetPackageName, @Nullable ContentResolver contentResolver) {
-        if (!isHiddenPackage(targetPackageName, contentResolver)) {
-            return false;
-        }
         final int callingAppId = UserHandle.getAppId(callingUid);
         if (callingAppId < Process.FIRST_APPLICATION_UID) {
+            return false;
+        }
+        if (!isHiddenPackage(targetPackageName, contentResolver)) {
             return false;
         }
         // Allow the app to query itself
