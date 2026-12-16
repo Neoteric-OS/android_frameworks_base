@@ -220,7 +220,6 @@ public class KeyboxImitationHooks {
         }
 
         if ("com.google.android.gms".equals(packageName)
-                || "com.google.android.gms.unstable".equals(packageName)
                 || "com.android.vending".equals(packageName)
                 || (processName != null && (processName.startsWith("com.google.android.gms")
                         || processName.startsWith("com.android.vending")))) {

@@ -424,19 +424,59 @@ public class PropImitationHooks {
 
         sysProps.put("ro.board.first_api_level", "32");
 
-        putPropIfPresent(sysProps, "ro.build.fingerprint", certifiedProps.get("FINGERPRINT"));
-        putPropIfPresent(sysProps, "ro.build.id", certifiedProps.get("ID"));
-        putPropIfPresent(sysProps, "ro.build.type", certifiedProps.get("TYPE"));
-        putPropIfPresent(sysProps, "ro.build.tags", certifiedProps.get("TAGS"));
-        putPropIfPresent(sysProps, "ro.build.version.incremental", certifiedProps.get("VERSION.INCREMENTAL"));
-        putPropIfPresent(sysProps, "ro.build.version.release", certifiedProps.get("VERSION.RELEASE"));
-        putPropIfPresent(sysProps, "ro.build.version.security_patch", certifiedProps.get("VERSION.SECURITY_PATCH"));
-        putPropIfPresent(sysProps, "ro.product.device", certifiedProps.get("DEVICE"));
-        putPropIfPresent(sysProps, "ro.product.name", certifiedProps.get("PRODUCT"));
-        putPropIfPresent(sysProps, "ro.product.brand", certifiedProps.get("BRAND"));
-        putPropIfPresent(sysProps, "ro.product.manufacturer", certifiedProps.get("MANUFACTURER"));
-        putPropIfPresent(sysProps, "ro.product.model", certifiedProps.get("MODEL"));
-        putPropIfPresent(sysProps, "ro.product.first_api_level", certifiedProps.get("VERSION.DEVICE_INITIAL_SDK_INT"));
+        final String buildId = certifiedProps.get("ID");
+        final String incremental = certifiedProps.get("VERSION.INCREMENTAL");
+        final String product = certifiedProps.get("PRODUCT");
+        final String type = certifiedProps.get("TYPE");
+        final String release = certifiedProps.get("VERSION.RELEASE");
+        final String tags = certifiedProps.get("TAGS");
+        final String fingerprint = certifiedProps.get("FINGERPRINT");
+        final String brand = certifiedProps.get("BRAND");
+        final String device = certifiedProps.get("DEVICE");
+        final String manufacturer = certifiedProps.get("MANUFACTURER");
+        final String model = certifiedProps.get("MODEL");
+        final String securityPatch = certifiedProps.get("VERSION.SECURITY_PATCH");
+        final String initialSdk = certifiedProps.get("VERSION.DEVICE_INITIAL_SDK_INT");
+
+        putPropIfPresent(sysProps, "ro.build.fingerprint", fingerprint);
+        putPropIfPresent(sysProps, "ro.build.id", buildId);
+        putPropIfPresent(sysProps, "ro.build.type", type);
+        putPropIfPresent(sysProps, "ro.build.tags", tags);
+        putPropIfPresent(sysProps, "ro.build.version.incremental", incremental);
+        putPropIfPresent(sysProps, "ro.build.version.release", release);
+        putPropIfPresent(sysProps, "ro.build.version.security_patch", securityPatch);
+        putPropIfPresent(sysProps, "ro.product.device", device);
+        putPropIfPresent(sysProps, "ro.product.name", product);
+        putPropIfPresent(sysProps, "ro.product.brand", brand);
+        putPropIfPresent(sysProps, "ro.product.manufacturer", manufacturer);
+        putPropIfPresent(sysProps, "ro.product.model", model);
+        putPropIfPresent(sysProps, "ro.product.first_api_level", initialSdk);
+
+        // Every dynamic partition carries its own Build identity and product
+        // properties. Spoof all of them so native readers (GMS compliance,
+        // DroidGuard, keystore helpers, etc.) cannot recover the real device
+        // fingerprint or the "eng.dino" bootimage incremental.
+        final String[] partitions = {
+                "system", "vendor", "product", "odm",
+                "bootimage", "system_ext", "system_dlkm", "vendor_dlkm"
+        };
+        for (String partition : partitions) {
+            final String buildPrefix = "ro." + partition + ".build.";
+            putPropIfPresent(sysProps, buildPrefix + "fingerprint", fingerprint);
+            putPropIfPresent(sysProps, buildPrefix + "id", buildId);
+            putPropIfPresent(sysProps, buildPrefix + "tags", tags);
+            putPropIfPresent(sysProps, buildPrefix + "type", type);
+            putPropIfPresent(sysProps, buildPrefix + "version.incremental", incremental);
+            putPropIfPresent(sysProps, buildPrefix + "version.release", release);
+            putPropIfPresent(sysProps, buildPrefix + "version.security_patch", securityPatch);
+
+            final String productPrefix = "ro.product." + partition + ".";
+            putPropIfPresent(sysProps, productPrefix + "brand", brand);
+            putPropIfPresent(sysProps, productPrefix + "device", device);
+            putPropIfPresent(sysProps, productPrefix + "manufacturer", manufacturer);
+            putPropIfPresent(sysProps, productPrefix + "model", model);
+            putPropIfPresent(sysProps, productPrefix + "name", product);
+        }
 
         for (Map.Entry<String, String> entry : certifiedProps.entrySet()) {
             String key = entry.getKey();
