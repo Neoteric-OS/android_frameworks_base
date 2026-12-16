@@ -61,7 +61,7 @@ class FooterActionsDataUsageViewModel @Inject constructor(
     private var wifiSsid: String? = null
     private var subId = 0
     private var currentDataSubId = 0
-    private var hideDataUsage = false
+    private var hideDataUsage = true
     private var cycleType = 0 // 0 = Daily, 1 = Weekly
 
 
@@ -69,7 +69,7 @@ class FooterActionsDataUsageViewModel @Inject constructor(
         override fun onTuningChanged(key: String?, newValue: String?) {
             when (key) {
                 "qs_show_data_usage" -> {
-                    hideDataUsage = !TunerService.parseIntegerSwitch(newValue, true)
+                    hideDataUsage = !TunerService.parseIntegerSwitch(newValue, false)
                     updateDataUsage()
                 }
                 "qs_data_usage_cycle_type" -> {
@@ -126,7 +126,7 @@ class FooterActionsDataUsageViewModel @Inject constructor(
         }
         
         // Initialize settings from tuner
-        hideDataUsage = !TunerService.parseIntegerSwitch(tunerService.getValue("qs_show_data_usage"), true)
+        hideDataUsage = !TunerService.parseIntegerSwitch(tunerService.getValue("qs_show_data_usage"), false)
         cycleType = TunerService.parseInteger(tunerService.getValue("qs_data_usage_cycle_type"), 0)
 
         
