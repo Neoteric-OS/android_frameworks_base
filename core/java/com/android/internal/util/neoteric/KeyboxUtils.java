@@ -81,29 +81,43 @@ public class KeyboxUtils {
     }
 
     public static byte[] getCertificateChain(String algorithm) throws Exception {
-        String[] chain = KeyProperties.KEY_ALGORITHM_EC.equalsIgnoreCase(algorithm)
-                ? KeyProviderManager.getProvider().getEcCertificateChain()
-                : KeyProviderManager.getProvider().getRsaCertificateChain();
-
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        for (String cert : chain) out.write(decodePemOrBase64(cert));
-        return out.toByteArray();
+        if (KeyProperties.KEY_ALGORITHM_EC.equalsIgnoreCase(algorithm)) {
+            String[] chain = KeyProviderManager.getProvider().getEcCertificateChain();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            for (String cert : chain) out.write(decodePemOrBase64(cert));
+            return out.toByteArray();
+        } else if (KeyProperties.KEY_ALGORITHM_RSA.equalsIgnoreCase(algorithm)) {
+            String[] chain = KeyProviderManager.getProvider().getRsaCertificateChain();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            for (String cert : chain) out.write(decodePemOrBase64(cert));
+            return out.toByteArray();
+        }
+        throw new IllegalArgumentException("Unsupported algorithm: " + algorithm);
     }
 
     public static PrivateKey getPrivateKey(String algorithm) throws Exception {
         IKeyboxProvider provider = KeyProviderManager.getProvider();
-        String privateKeyEncoded = KeyProperties.KEY_ALGORITHM_EC.equalsIgnoreCase(algorithm)
-                ? provider.getEcPrivateKey()
-                : provider.getRsaPrivateKey();
-
+        String privateKeyEncoded;
+        if (KeyProperties.KEY_ALGORITHM_EC.equalsIgnoreCase(algorithm)) {
+            privateKeyEncoded = provider.getEcPrivateKey();
+        } else if (KeyProperties.KEY_ALGORITHM_RSA.equalsIgnoreCase(algorithm)) {
+            privateKeyEncoded = provider.getRsaPrivateKey();
+        } else {
+            throw new IllegalArgumentException("Unsupported algorithm: " + algorithm);
+        }
         return parsePrivateKey(privateKeyEncoded, algorithm);
     }
 
     public static X509CertificateHolder getCertificateHolder(String algorithm) throws Exception {
         IKeyboxProvider provider = KeyProviderManager.getProvider();
-        String cert = KeyProperties.KEY_ALGORITHM_EC.equalsIgnoreCase(algorithm)
-                ? provider.getEcCertificateChain()[0]
-                : provider.getRsaCertificateChain()[0];
+        String cert;
+        if (KeyProperties.KEY_ALGORITHM_EC.equalsIgnoreCase(algorithm)) {
+            cert = provider.getEcCertificateChain()[0];
+        } else if (KeyProperties.KEY_ALGORITHM_RSA.equalsIgnoreCase(algorithm)) {
+            cert = provider.getRsaCertificateChain()[0];
+        } else {
+            throw new IllegalArgumentException("Unsupported algorithm: " + algorithm);
+        }
 
         byte[] certBytes = decodePemOrBase64(cert);
 

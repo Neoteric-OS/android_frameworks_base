@@ -10,7 +10,6 @@ import android.content.Context;
 import android.os.Build;
 import android.provider.Settings;
 import android.security.KeyChain;
-import android.security.keystore.KeyProperties;
 import android.system.keystore2.KeyEntryResponse;
 import android.util.Base64;
 import android.util.Log;
@@ -53,6 +52,8 @@ public class KeyboxImitationHooks {
 
     private static final ASN1ObjectIdentifier KEY_ATTESTATION_OID = new ASN1ObjectIdentifier(
             "1.3.6.1.4.1.11129.2.1.17");
+    private static final ASN1ObjectIdentifier AUTHORITY_KEY_IDENTIFIER_OID = new ASN1ObjectIdentifier(
+            "2.5.29.35");
 
     public static KeyEntryResponse onGetKeyEntry(KeyEntryResponse response) {
         if (response == null || response.metadata == null) return response;
@@ -76,8 +77,11 @@ public class KeyboxImitationHooks {
                 return response;
             }
 
-            response.metadata.certificate = modifyLeafCertificate(certificate, keyAlgorithm);
-            response.metadata.certificateChain = KeyboxUtils.getCertificateChain(keyAlgorithm);
+            byte[] modifiedCert = modifyLeafCertificate(certificate, keyAlgorithm);
+            if (modifiedCert != null) {
+                response.metadata.certificate = modifiedCert;
+                response.metadata.certificateChain = KeyboxUtils.getCertificateChain(keyAlgorithm);
+            }
         } catch (Exception e) {
             Log.e(TAG, "Error in onGetKeyEntry", e);
         }
@@ -117,39 +121,45 @@ public class KeyboxImitationHooks {
                 certificateHolder.getSubjectPublicKeyInfo()
         );
 
-        ContentSigner contentSigner = new JcaContentSignerBuilder(
-                leafCertificate.getSigAlgName()).build(privateKey);
+        // Choose a signature algorithm that matches the private key we are signing with.
+        // Using the leaf's issuer signature algorithm (leafCertificate.getSigAlgName()) can
+        // mismatch the key (e.g. RSA leaf signed by EC issuer, or software EC root signing RSA
+        // keys), causing build(privateKey) to throw and abort the spoof.
+        String signerAlg = privateKey.getAlgorithm();
+        String sigAlg;
+        switch (signerAlg) {
+            case "RSA":
+                sigAlg = "SHA256withRSA";
+                break;
+            case "EC":
+            case "ECDSA":
+                sigAlg = "SHA256withECDSA";
+                break;
+            default:
+                sigAlg = leafCertificate.getSigAlgName();
+                break;
+        }
+        ContentSigner contentSigner = new JcaContentSignerBuilder(sigAlg).build(privateKey);
 
         Context context = ActivityThread.currentApplication();
         if (context == null) {
-            Log.e(TAG, "Context is null in modifyLeafCertificate");
+            // Non-application processes cannot resolve settings or build a usable certificate.
+            // Returning null causes onGetKeyEntry to skip modification entirely, leaving the
+            // original (valid) certificate and chain untouched instead of producing a mismatch.
+            Log.e(TAG, "Context is null in modifyLeafCertificate; skipping modification");
             return null;
         }
         SecureRandom secureRandom = new SecureRandom();
 
-        String key = Settings.Secure.getString(context.getContentResolver(), Settings.Secure.VBOOT_KEY);
-        byte[] verifiedBootKey;
-        if (key == null) {
-            byte[] randomBytes = new byte[32];
-            secureRandom.nextBytes(randomBytes);
-            String encoded = Base64.encodeToString(randomBytes, Base64.NO_WRAP);
-            Settings.Secure.putString(context.getContentResolver(), Settings.Secure.VBOOT_KEY, encoded);
-            verifiedBootKey = randomBytes;
-        } else {
-            verifiedBootKey = Base64.decode(key, Base64.NO_WRAP);
-        }
-
-        String hash = Settings.Secure.getString(context.getContentResolver(), Settings.Secure.VBOOT_HASH);
-        byte[] verifiedBootHash;
-        if (hash == null) {
-            byte[] randomBytes = new byte[32];
-            secureRandom.nextBytes(randomBytes);
-            String encoded = Base64.encodeToString(randomBytes, Base64.NO_WRAP);
-            Settings.Secure.putString(context.getContentResolver(), Settings.Secure.VBOOT_HASH, encoded);
-            verifiedBootHash = randomBytes;
-        } else {
-            verifiedBootHash = Base64.decode(hash, Base64.NO_WRAP);
-        }
+        // VBOOT_KEY / VBOOT_HASH are spoof settings. Ordinary apps cannot write
+        // Settings.Secure (WRITE_SECURE_SETTINGS), and these values are never initialized
+        // elsewhere in frameworks. If we cannot read/write them, fall back to random bytes
+        // without aborting the whole spoof, otherwise every normal app would hit a
+        // SecurityException and receive the real certificate.
+        byte[] verifiedBootKey = readOrCreateSecureSetting(
+                context, Settings.Secure.VBOOT_KEY, secureRandom);
+        byte[] verifiedBootHash = readOrCreateSecureSetting(
+                context, Settings.Secure.VBOOT_HASH, secureRandom);
 
         ASN1Encodable[] rootOfTrustEncodables = {
                 new DEROctetString(verifiedBootKey),
@@ -187,9 +197,13 @@ public class KeyboxImitationHooks {
 
         certificateBuilder.addExtension(newKeyAttestationExtension);
 
+        // Copy non-attestation extensions, but skip the AuthorityKeyIdentifier: it still points
+        // to the original hardware CA's SubjectKeyIdentifier rather than the spoofed keybox
+        // issuer's, which would break the issuer->subject signature chain.
         for (ASN1ObjectIdentifier extensionOID :
                 certificateHolder.getExtensions().getExtensionOIDs()) {
             if (KEY_ATTESTATION_OID.getId().equals(extensionOID.getId())) continue;
+            if (AUTHORITY_KEY_IDENTIFIER_OID.getId().equals(extensionOID.getId())) continue;
             certificateBuilder.addExtension(certificateHolder.getExtension(extensionOID));
         }
 
@@ -263,15 +277,44 @@ public class KeyboxImitationHooks {
             int year = Integer.parseInt(parts[0]);
             int month = Integer.parseInt(parts[1]);
             if (longFormat) {
-                int day = Integer.parseInt(parts[2]);
+                int day = parts.length > 2 ? Integer.parseInt(parts[2]) : 1;
                 return year * 10000 + month * 100 + day;
             } else {
                 return year * 100 + month;
             }
         } catch (Exception e) {
             Log.e(TAG, "Invalid patch level: " + patchLevel, e);
-            return 202610;
+            // Return a well-formed 8-digit (longFormat) or 6-digit value instead of a
+            // 6-digit value that is wrong for both schemas.
+            return longFormat ? 20261001 : 202610;
         }
+    }
+
+    /**
+     * Reads a secure setting value (base64-encoded). If it is absent, creates random bytes,
+     * attempts to persist them (best-effort; ordinary apps lack WRITE_SECURE_SETTINGS), and
+     * returns the random bytes. Never throws: any failure falls back to in-memory random bytes
+     * so that spoofing is not aborted for normal apps.
+     */
+    private static byte[] readOrCreateSecureSetting(Context context, String settingName,
+            SecureRandom secureRandom) {
+        try {
+            String value = Settings.Secure.getString(context.getContentResolver(), settingName);
+            if (value != null && !value.isEmpty()) {
+                return Base64.decode(value, Base64.NO_WRAP);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to read secure setting " + settingName, e);
+        }
+        byte[] randomBytes = new byte[32];
+        secureRandom.nextBytes(randomBytes);
+        try {
+            String encoded = Base64.encodeToString(randomBytes, Base64.NO_WRAP);
+            Settings.Secure.putString(context.getContentResolver(), settingName, encoded);
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to write secure setting " + settingName, e);
+        }
+        return randomBytes;
     }
 
     private static void dlog(String msg) {
