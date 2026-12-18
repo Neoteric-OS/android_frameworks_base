@@ -66,6 +66,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -489,15 +490,12 @@ private fun addStartSideComposable(
                                     statusBarViewModel.areaDark.isDarkTheme(bounds)
                                 }
                             ) { tint ->
+                                val clockEndPadding = statusBarClockEndPadding()
                                 Clock(
                                     clockViewModel = checkNotNull(clockViewModel),
                                     textColor = tint,
                                     modifier =
-                                        Modifier.padding(end = 2.dp)
-                                            // Keep the clock's space reserved while it's hidden.
-                                            .alpha(if (statusBarViewModel.isComposeClockVisible) 1f else 0f)
-                                            .wrapContentSize()
-                                            .onGloballyPositioned { coordinates ->
+                                        Modifier.onGloballyPositioned { coordinates ->
                                                 val boundsInWindow = coordinates.boundsInWindow()
                                                 val bounds =
                                                     Rect(
@@ -506,8 +504,17 @@ private fun addStartSideComposable(
                                                         boundsInWindow.right.toInt(),
                                                         boundsInWindow.bottom.toInt(),
                                                     )
-                                                statusBarBoundsViewModel.updateComposeClockBounds(bounds)
-                                            },
+                                                statusBarBoundsViewModel.updateComposeClockBounds(
+                                                    bounds
+                                                )
+                                            }
+                                            .padding(end = clockEndPadding)
+                                            // Keep the clock's space reserved while it's hidden.
+                                            .alpha(
+                                                if (statusBarViewModel.isComposeClockVisible) 1f
+                                                else 0f
+                                            )
+                                            .wrapContentSize(),
                                 )
                             }
                         } else {
@@ -598,6 +605,38 @@ private fun addStartSideComposable(
             )
         startSideNotifAndChipsView.addView(composeView, 0)
     }
+}
+
+@Composable
+private fun statusBarClockEndPadding(): Dp {
+    return statusBarClockEndPadding(
+        iconSizeSp = dimensionResource(R.dimen.status_bar_icon_size_sp),
+        iconSize = dimensionResource(R.dimen.status_bar_icon_size),
+        iconDrawingSize = dimensionResource(R.dimen.status_bar_icon_drawing_size),
+        iconHorizontalMargin = dimensionResource(R.dimen.status_bar_icon_horizontal_margin),
+    )
+}
+
+/**
+ * Computes the end padding for the status bar clock so that the visual gap between the clock and
+ * the first notification icon matches the visual gap between adjacent notification icons.
+ *
+ * Each notification icon view in [NotificationIconContainer] has width `iconSizeSp + 2 *
+ * iconHorizontalMargin`, and draws its icon centered at `iconDrawingSize * (iconSizeSp /
+ * iconSize)`. The gap between two adjacent notification icons is therefore `iconViewWidth -
+ * drawnIconSize`, and the first notification icon already has half of that gap on its start side.
+ */
+@VisibleForTesting
+fun statusBarClockEndPadding(
+    iconSizeSp: Dp,
+    iconSize: Dp,
+    iconDrawingSize: Dp,
+    iconHorizontalMargin: Dp,
+): Dp {
+    if (iconSize <= 0.dp) return 0.dp
+    val iconViewWidth = iconSizeSp + iconHorizontalMargin * 2f
+    val drawnIconSize = iconDrawingSize * (iconSizeSp / iconSize)
+    return ((iconViewWidth - drawnIconSize) / 2f).coerceAtLeast(0.dp)
 }
 
 @VisibleForTesting

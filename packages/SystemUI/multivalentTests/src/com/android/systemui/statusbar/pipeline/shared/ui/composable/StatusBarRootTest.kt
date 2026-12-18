@@ -28,6 +28,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
 import com.android.systemui.Flags
@@ -111,6 +112,32 @@ class StatusBarRootTest : SysuiTestCase() {
         setContent()
         composeTestRule.onNodeWithTag(STATUS_BAR_ROOT_TAG).performTouchInput { longClick() }
         assertThat(kosmos.fakeScrollToTop.lastScrollToTopDisplayId).isNull()
+    }
+
+    @Test
+    fun statusBarClockEndPadding_matchesHalfOfNotificationIconGap() {
+        assertThat(
+                statusBarClockEndPadding(
+                    iconSizeSp = 22.dp,
+                    iconSize = 22.dp,
+                    iconDrawingSize = 15.dp,
+                    iconHorizontalMargin = 0.dp,
+                )
+            )
+            .isEqualTo(3.5.dp)
+    }
+
+    @Test
+    fun statusBarClockEndPadding_scalesWithFontScaleAndHorizontalMargin() {
+        assertThat(
+                statusBarClockEndPadding(
+                    iconSizeSp = 33.dp,
+                    iconSize = 22.dp,
+                    iconDrawingSize = 15.dp,
+                    iconHorizontalMargin = 1.5.dp,
+                )
+            )
+            .isEqualTo(6.75.dp)
     }
 
     private fun setContent() {
