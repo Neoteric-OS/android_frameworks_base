@@ -2,13 +2,11 @@ package com.android.internal.util.neoteric;
 
 import android.content.ContentResolver;
 import android.content.Context;
-import android.os.UserHandle;
+import android.provider.Settings;
 
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
-
-import android.provider.Settings;
 
 public class HideDeveloperStatusUtils {
     private static final Set<String> settingsToHide =
@@ -25,18 +23,42 @@ public class HideDeveloperStatusUtils {
         SET
     }
 
+    public static boolean isSettingToHide(String name) {
+        return name != null && settingsToHide.contains(name);
+    }
+
     public static boolean shouldHideDevStatus(
             ContentResolver cr, String packageName, String name) {
-        if (cr == null || packageName == null || name == null) {
+        if (cr == null || packageName == null || !isSettingToHide(name)) {
             return false;
         }
 
-        Set<String> apps = getApps(cr);
-        if (apps.isEmpty()) {
+        return shouldHideDevStatus(packageName, name, getAppsValue(cr));
+    }
+
+    public static boolean shouldHideDevStatus(
+            String packageName, String name, String apps) {
+        if (packageName == null || !isSettingToHide(name)) {
             return false;
         }
 
-        return apps.contains(packageName) && settingsToHide.contains(name);
+        return parseApps(apps).contains(packageName);
+    }
+
+    private static String getAppsValue(ContentResolver cr) {
+        if (cr == null) {
+            return null;
+        }
+
+        return Settings.Secure.getString(cr, Settings.Secure.HIDE_DEVELOPER_STATUS);
+    }
+
+    private static Set<String> parseApps(String apps) {
+        if (apps != null && !apps.isEmpty() && !apps.equals(",")) {
+            return new HashSet<>(Arrays.asList(apps.split(",")));
+        }
+
+        return new HashSet<>();
     }
 
     private static Set<String> getApps(Context context) {
@@ -48,16 +70,7 @@ public class HideDeveloperStatusUtils {
     }
 
     private static Set<String> getApps(ContentResolver cr) {
-        if (cr == null) {
-            return new HashSet<>();
-        }
-
-        String apps = Settings.Secure.getString(cr, Settings.Secure.HIDE_DEVELOPER_STATUS);
-        if (apps != null && !apps.isEmpty() && !apps.equals(",")) {
-            return new HashSet<>(Arrays.asList(apps.split(",")));
-        }
-
-        return new HashSet<>();
+        return parseApps(getAppsValue(cr));
     }
 
     private static void putAppsForUser(
