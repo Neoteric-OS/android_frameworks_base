@@ -75,6 +75,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.approachLayout
 import androidx.compose.ui.layout.layout
@@ -575,6 +576,10 @@ constructor(
                     }
                 }
             }
+        val shouldPlaceOverlayMediaState =
+            remember(overlayMediaAlphaState) {
+                derivedStateOf { overlayMediaAlphaState.value > 0f }
+            }
         val isOverlayMediaInteractive by
             remember(overlayMediaAlphaState) {
                 derivedStateOf { overlayMediaAlphaState.value >= 0.5f }
@@ -604,138 +609,146 @@ constructor(
         // HorizontalPager is never detached/re-attached via movableContentOf (eliminating
         // LookaheadPassDelegate crashes and 9-13ms subcomposition spikes) and never
         // duplicated (eliminating cold-draw bottom-of-QS stutters and preserving ripples).
+        // Skip placing the child whenever the overlay is hidden (e.g., EditMode) so it
+        // remains composed and measured without intercepting touches or semantics over
+        // SceneTransitionLayout.
         val horizontalMarginPx = with(LocalDensity.current) { qsHorizontalMargin().roundToPx() }
         val layoutDirection = LocalLayoutDirection.current
-        Box(
-            modifier =
-                Modifier.fillMaxWidth()
-                    .clipToBounds()
-                    .layout { measurable, constraints ->
-                        val viewportHeight =
-                            if (
-                                shouldClipToQsViewport &&
-                                    mediaSlotState.qsViewportBottomPx > 0
-                            ) {
-                                min(
-                                    mediaSlotState.qsViewportBottomPx,
-                                    constraints.maxHeight,
-                                )
-                            } else {
-                                constraints.maxHeight
-                            }
-                        val placeable =
-                            measurable.measure(
-                                constraints.copy(minHeight = 0, maxHeight = Int.MAX_VALUE)
-                            )
-                        layout(constraints.maxWidth, viewportHeight) {
-                            placeable.place(0, 0)
-                        }
+        Layout(
+            modifier = Modifier.fillMaxWidth().clipToBounds(),
+            content = {
+                val useQsMedia = isInQsMedia
+                val presentationStyle =
+                    if (!useQsMedia && viewModel.qqsMediaInRow) {
+                        MediaPresentationStyle.Compressed
+                    } else {
+                        MediaPresentationStyle.Default
                     }
-        ) {
-            val useQsMedia = isInQsMedia
-            val presentationStyle =
-                if (!useQsMedia && viewModel.qqsMediaInRow) {
-                    MediaPresentationStyle.Compressed
-                } else {
-                    MediaPresentationStyle.Default
+                Box(
+                    modifier =
+                        Modifier.layout { measurable, constraints ->
+                                val slotW = mediaSlotState.width
+                                val targetWidth =
+                                    if (slotW > 0) {
+                                        min(slotW, constraints.maxWidth)
+                                    } else {
+                                        (constraints.maxWidth - 2 * horizontalMarginPx)
+                                            .coerceAtLeast(0)
+                                    }
+                                val placeable =
+                                    measurable.measure(
+                                        constraints.copy(
+                                            minWidth = targetWidth,
+                                            maxWidth = targetWidth,
+                                            minHeight = 0,
+                                            maxHeight = Int.MAX_VALUE,
+                                        )
+                                    )
+                                layout(placeable.width, placeable.height) {
+                                    placeable.place(0, 0)
+                                }
+                            }
+                            .thenIf(presentationStyle == MediaPresentationStyle.Compressed) {
+                                Modifier.height {
+                                    lerp(
+                                            Media.COMPRESSED_HEIGHT,
+                                            Media.DEFAULT_HEIGHT,
+                                            sharedMediaExpansion(),
+                                        )
+                                        .roundToPx()
+                                }
+                            }
+                            .onSizeChanged {
+                                if (
+                                    it.height > 0 &&
+                                        presentationStyle == MediaPresentationStyle.Default
+                                ) {
+                                    mediaSlotState.measuredHeightPx = it.height
+                                }
+                            }
+                            .graphicsLayer {
+                                val alphaVal = overlayMediaAlphaState.value
+                                alpha = alphaVal
+                                compositingStrategy = CompositingStrategy.ModulateAlpha
+                                val settled = isQsSettledState.value
+                                translationX =
+                                    if (settled) {
+                                        mediaSlotState.x.fastRoundToInt().toFloat()
+                                    } else {
+                                        mediaSlotState.x
+                                    }
+                                val rawY =
+                                    if (mediaSlotState.inQs) {
+                                        mediaSlotState.baseY -
+                                            scrollState.value +
+                                            viewModel.qsScrollTranslationY
+                                    } else {
+                                        mediaSlotState.baseY
+                                    }
+                                translationY =
+                                    if (settled) {
+                                        rawY.fastRoundToInt().toFloat()
+                                    } else {
+                                        rawY
+                                    }
+                            }
+                            .thenIf(!isOverlayMediaInteractive) { Modifier.gesturesDisabled() }
+                            .scrollable(
+                                state = scrollState,
+                                orientation = Orientation.Vertical,
+                                enabled = isOverlayMediaScrollable,
+                                reverseDirection =
+                                    ScrollableDefaults.reverseDirection(
+                                        layoutDirection,
+                                        Orientation.Vertical,
+                                        reverseScrolling = false,
+                                    ),
+                            )
+                ) {
+                    Media(
+                        viewModelFactory = viewModel.mediaViewModelFactory,
+                        presentationStyle = presentationStyle,
+                        behavior =
+                            if (useQsMedia) {
+                                viewModel.qsMediaUiBehavior
+                            } else {
+                                viewModel.qqsMediaUiBehavior
+                            },
+                        onDismissed = viewModel::onMediaSwipeToDismiss,
+                        modifier = Modifier,
+                        visible = sharedMediaVisible,
+                        location = if (useQsMedia) Media.Location.QS else Media.Location.SHADE,
+                        expansion = sharedMediaExpansion,
+                        onCardsChanged = onClosedCardsChanged,
+                    )
                 }
-            Box(
-                modifier =
-                    Modifier.layout { measurable, constraints ->
-                            val slotW = mediaSlotState.width
-                            val targetWidth =
-                                if (slotW > 0) {
-                                    min(slotW, constraints.maxWidth)
-                                } else {
-                                    (constraints.maxWidth - 2 * horizontalMarginPx)
-                                        .coerceAtLeast(0)
-                                }
-                            val placeable =
-                                measurable.measure(
-                                    constraints.copy(
-                                        minWidth = targetWidth,
-                                        maxWidth = targetWidth,
-                                        minHeight = 0,
-                                        maxHeight = Int.MAX_VALUE,
-                                    )
-                                )
-                            layout(placeable.width, placeable.height) {
-                                placeable.place(0, 0)
-                            }
-                        }
-                        .thenIf(presentationStyle == MediaPresentationStyle.Compressed) {
-                            Modifier.height {
-                                lerp(
-                                        Media.COMPRESSED_HEIGHT,
-                                        Media.DEFAULT_HEIGHT,
-                                        sharedMediaExpansion(),
-                                    )
-                                    .roundToPx()
-                            }
-                        }
-                        .onSizeChanged {
-                            if (
-                                it.height > 0 &&
-                                    presentationStyle == MediaPresentationStyle.Default
-                            ) {
-                                mediaSlotState.measuredHeightPx = it.height
-                            }
-                        }
-                        .graphicsLayer {
-                            val alphaVal = overlayMediaAlphaState.value
-                            alpha = alphaVal
-                            compositingStrategy = CompositingStrategy.ModulateAlpha
-                            val settled = isQsSettledState.value
-                            translationX =
-                                if (settled) {
-                                    mediaSlotState.x.fastRoundToInt().toFloat()
-                                } else {
-                                    mediaSlotState.x
-                                }
-                            val rawY =
-                                if (mediaSlotState.inQs) {
-                                    mediaSlotState.baseY -
-                                        scrollState.value +
-                                        viewModel.qsScrollTranslationY
-                                } else {
-                                    mediaSlotState.baseY
-                                }
-                            translationY =
-                                if (settled) {
-                                    rawY.fastRoundToInt().toFloat()
-                                } else {
-                                    rawY
-                                }
-                        }
-                        .thenIf(!isOverlayMediaInteractive) { Modifier.gesturesDisabled() }
-                        .scrollable(
-                            state = scrollState,
-                            orientation = Orientation.Vertical,
-                            enabled = isOverlayMediaScrollable,
-                            reverseDirection =
-                                ScrollableDefaults.reverseDirection(
-                                    layoutDirection,
-                                    Orientation.Vertical,
-                                    reverseScrolling = false,
-                                ),
-                        )
-            ) {
-                Media(
-                    viewModelFactory = viewModel.mediaViewModelFactory,
-                    presentationStyle = presentationStyle,
-                    behavior =
-                        if (useQsMedia) {
-                            viewModel.qsMediaUiBehavior
-                        } else {
-                            viewModel.qqsMediaUiBehavior
-                        },
-                    onDismissed = viewModel::onMediaSwipeToDismiss,
-                    modifier = Modifier,
-                    visible = sharedMediaVisible,
-                    location = if (useQsMedia) Media.Location.QS else Media.Location.SHADE,
-                    expansion = sharedMediaExpansion,
-                    onCardsChanged = onClosedCardsChanged,
-                )
+            },
+        ) { measurables, constraints ->
+            val shouldPlace = shouldPlaceOverlayMediaState.value || allowClosedPreLayout
+            val viewportHeight =
+                if (!shouldPlace) {
+                    0
+                } else if (
+                    shouldClipToQsViewport &&
+                        mediaSlotState.qsViewportBottomPx > 0
+                ) {
+                    min(
+                        mediaSlotState.qsViewportBottomPx,
+                        constraints.maxHeight,
+                    )
+                } else {
+                    constraints.maxHeight
+                }
+            val placeable =
+                measurables
+                    .firstOrNull()
+                    ?.measure(
+                        constraints.copy(minWidth = 0, minHeight = 0, maxHeight = Int.MAX_VALUE)
+                    )
+            layout(if (shouldPlace) constraints.maxWidth else 0, viewportHeight) {
+                if (shouldPlace) {
+                    placeable?.place(0, 0)
+                }
             }
         }
     }
