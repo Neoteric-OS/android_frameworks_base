@@ -512,14 +512,15 @@ private fun CardCarouselContent(
         modifier =
             modifier
                 .graphicsLayer {
-                    shape = if (viewModel.cards.size <= 1) roundedCornerShape else RectangleShape
+                    shape = roundedCornerShape
                     clip = true
                 }
     ) {
-        // Keep SwipeToReveal and overscrollToDismiss permanently composed and pass the pager as
-        // an isolated content slot so switching between QQS (dismissible) and QS (swipe-to-reveal)
-        // updates only gesture-enabled flags without recomposing HorizontalCenteredHeroCarousel or
-        // any of the media cards.
+        // Keep SwipeToReveal permanently composed and pass the pager as an isolated content slot
+        // so switching between QQS (dismissible) and QS (swipe-to-reveal) updates only the swipe
+        // container without recomposing HorizontalCenteredHeroCarousel or any of the media cards.
+        // Attach overscrollToDismiss only while dismissible so a completed dismiss does not leave
+        // OverscrollToDismissNode stuck off-screen when switching to QS or reactivating media.
         CardCarouselSwipeContainer(
             isSwipingEnabled = isSwipingEnabled,
             isDismissible = isDismissible,
@@ -534,6 +535,7 @@ private fun CardCarouselContent(
                 isSwipingEnabled = isSwipingEnabled,
                 shouldSnapScene = shouldSnapSceneProvider,
                 getUserTappedIndex = getUserTappedIndex,
+                roundedCornerShape = roundedCornerShape,
                 mediaSquishiness = mediaSquishiness,
                 expansion = expansion,
             )
@@ -555,12 +557,14 @@ private fun CardCarouselSwipeContainer(
         foregroundContent = {
             Box(
                 modifier =
-                    Modifier.overscrollToDismiss(
-                        orientation = Orientation.Horizontal,
-                        enabled = isSwipingEnabled && isDismissible,
-                        canDismiss = canDismiss,
-                        onDismissed = onDismissed,
-                    )
+                    Modifier.thenIf(isSwipingEnabled && isDismissible) {
+                        Modifier.overscrollToDismiss(
+                            orientation = Orientation.Horizontal,
+                            enabled = true,
+                            canDismiss = canDismiss,
+                            onDismissed = onDismissed,
+                        )
+                    }
             ) {
                 content()
             }
@@ -584,6 +588,7 @@ private fun CardCarouselPager(
     isSwipingEnabled: Boolean,
     shouldSnapScene: () -> Boolean,
     getUserTappedIndex: () -> Int?,
+    roundedCornerShape: RoundedCornerShape,
     mediaSquishiness: () -> Float,
     expansion: () -> Float,
 ) {
@@ -629,7 +634,7 @@ private fun CardCarouselPager(
                     if (viewModel.cards.size > 1) {
                         roundedMaskClip(32.dp)
                     } else {
-                        Modifier
+                        Modifier.clip(roundedCornerShape)
                     }
                 Card(
                     mediaViewModel = viewModel,

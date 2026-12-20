@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.overscroll
 import androidx.compose.foundation.withoutVisualEffect
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,6 +82,12 @@ fun SwipeToReveal(
     // This is the NestedDraggalbe controller.
     val revealedContentDragController = rememberDismissibleContentDragController {
         revealedContentBoxWidth.value.toFloat()
+    }
+
+    LaunchedEffect(isSwipingEnabled) {
+        if (!isSwipingEnabled) {
+            revealedContentDragController.reset()
+        }
     }
 
     Box(
@@ -204,6 +211,14 @@ private class RevealedContentDragController(
 
     val offset: Float
         get() = offsetAnimatable.value
+
+    suspend fun reset() {
+        lastTarget = 0f
+        shouldConsumePreScrolls = false
+        if (offsetAnimatable.value != 0f) {
+            offsetAnimatable.snapTo(0f)
+        }
+    }
 
     fun shouldConsumePreScrolls(sign: Float): Boolean {
         if (!shouldConsumePreScrolls) return false
