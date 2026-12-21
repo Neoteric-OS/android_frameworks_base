@@ -1151,36 +1151,30 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
                 return;
             }
 
-            Transitions.TransitionFinishCallback wrappedCallback = finishCallback;
             if (addOneOffHandlerLeashes()) {
-                // First figure out which tasks were already part of the transition, so we can
-                // exclude them from the leash creation as they already have leashes. Then create
-                // new states for each new task in the transition capturing the original info. This
-                // is necessary so we still have access to the original surface internally, when
-                // finishing.
+                // First figure out which tasks were already part of the transition (and any
+                // non-task participants such as wallpapers, which are not reparented into mInfo's
+                // root on merge and would otherwise be moved under the hidden merged transition
+                // root), so we can exclude them from leash creation. Then create new states for
+                // each new task in the transition capturing the original info. This is necessary
+                // so we still have access to the original surface internally, when finishing.
                 final HashSet<TransitionInfo.Change> excluded = new HashSet<>();
                 for (TransitionInfo.Change change : info.getChanges()) {
-                    if (mTaskStates.containsKey(change.getContainer())) {
+                    if (change.getTaskInfo() == null
+                            || mTaskStates.containsKey(change.getContainer())) {
                         excluded.add(change);
                         continue;
                     }
-                    if (change.getTaskInfo() != null) {
-                        mTaskStates.put(change.getContainer(), new TaskState(change, null));
-                    }
+                    mTaskStates.put(change.getContainer(), new TaskState(change, null));
                 }
 
                 // Provide handler-specific leashes to make sure that animations remain contained to
                 // the scope of ownership of the handler. This is only necessary because we are
                 // handing the animation off to a remote, over which we have no control.
+                // Do not cleanUp(mTransition) from this merged transition's finishCallback:
+                // consumeMerge() invokes it immediately while mTransition is still active, and
+                // mFinishCB will clean up all leashes for mTransition when recents finishes.
                 mTransitions.getLeashManager().setUpLeashes(mTransition, info, startT, excluded);
-
-                // Cache the token here so we still have a reference to it in case it gets reset
-                // before the callback is invoked.
-                IBinder token = mTransition;
-                wrappedCallback = wct -> {
-                    finishCallback.onTransitionFinished(wct);
-                    mTransitions.getLeashManager().cleanUp(token);
-                };
             }
 
             mMergingInfo = info;
@@ -1544,7 +1538,7 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
             // can trigger subsequent queued transitions to run, including a transition that
             // finishes the recents transition (so we can't rely on referencing any recents
             // controller state after merging).
-            consumeMerge(info, startT, finishT, wrappedCallback);
+            consumeMerge(info, startT, finishT, finishCallback);
         }
 
         /**

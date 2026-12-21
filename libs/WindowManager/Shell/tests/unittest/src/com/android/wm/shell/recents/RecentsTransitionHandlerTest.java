@@ -26,6 +26,7 @@ import static android.view.WindowManager.TRANSIT_SLEEP;
 import static android.view.WindowManager.TRANSIT_TO_BACK;
 import static android.view.WindowManager.TRANSIT_TO_FRONT;
 import static android.window.TransitionInfo.FLAG_CHANGED_INTERACTIVE;
+import static android.window.TransitionInfo.FLAG_IS_WALLPAPER;
 import static android.window.WindowContainerTransaction.Change.CHANGE_FORCE_NO_PIP;
 
 import static com.android.wm.shell.Flags.FLAG_ADD_ONE_OFF_HANDLER_LEASHES;
@@ -428,6 +429,40 @@ public class RecentsTransitionHandlerTest extends ShellTestCase {
         verify(mTransitionLeashManager).setUpLeashes(
                 eq(transition), eq(mergeTransitionInfo), eq(startT), excludedCaptor.capture());
         assertThat(excludedCaptor.getValue()).isEmpty();
+        verify(mTransitionLeashManager, never()).cleanUp(transition);
+    }
+
+    @EnableFlags(FLAG_ADD_ONE_OFF_HANDLER_LEASHES)
+    @Test
+    public void testMerge_openingTaskWithWallpaper_excludesWallpaperFromLeashes() throws Exception {
+        final IRecentsAnimationRunner animationRunner = mock(IRecentsAnimationRunner.class);
+        final TransitionInfo.Change wallpaperChange = new TransitionInfo.Change(
+                /* container= */ null, new SurfaceControl());
+        wallpaperChange.setMode(TRANSIT_TO_BACK);
+        wallpaperChange.setFlags(FLAG_IS_WALLPAPER);
+        final TransitionInfo mergeTransitionInfo = new TransitionInfoBuilder(TRANSIT_TO_FRONT)
+                .addChange(TRANSIT_TO_FRONT, new TestRunningTaskInfoBuilder().build())
+                .addChange(wallpaperChange)
+                .build();
+        final IBinder transition = startRecentsTransition(/* synthetic= */ false, animationRunner);
+        mRecentsTransitionHandler.startAnimation(
+                transition, createTransitionInfo(), new StubTransaction(), new StubTransaction(),
+                mock(Transitions.TransitionFinishCallback.class));
+
+        final SurfaceControl.Transaction startT = new StubTransaction();
+        mRecentsTransitionHandler.findController(transition).merge(
+                mergeTransitionInfo,
+                startT,
+                new StubTransaction(),
+                mock(Transitions.TransitionFinishCallback.class));
+        mMainExecutor.flushAll();
+
+        final ArgumentCaptor<Set<TransitionInfo.Change>> excludedCaptor =
+                ArgumentCaptor.forClass(Set.class);
+        verify(mTransitionLeashManager).setUpLeashes(
+                eq(transition), eq(mergeTransitionInfo), eq(startT), excludedCaptor.capture());
+        assertThat(excludedCaptor.getValue()).containsExactly(wallpaperChange);
+        verify(mTransitionLeashManager, never()).cleanUp(transition);
     }
 
     @EnableFlags(FLAG_ADD_ONE_OFF_HANDLER_LEASHES)
