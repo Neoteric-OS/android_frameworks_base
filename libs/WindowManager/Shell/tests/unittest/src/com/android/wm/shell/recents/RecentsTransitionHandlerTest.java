@@ -467,6 +467,46 @@ public class RecentsTransitionHandlerTest extends ShellTestCase {
 
     @EnableFlags(FLAG_ADD_ONE_OFF_HANDLER_LEASHES)
     @Test
+    public void testMerge_closingPausingTaskWithHomeLeafChange_excludesHomeLeafFromLeashes()
+            throws Exception {
+        final IRecentsAnimationRunner animationRunner = mock(IRecentsAnimationRunner.class);
+        final TransitionInfo startInfo = createTransitionInfo();
+        final ActivityManager.RunningTaskInfo pausingTask =
+                startInfo.getChanges().get(1).getTaskInfo();
+        final ActivityManager.RunningTaskInfo homeLeafTask = new TestRunningTaskInfoBuilder()
+                .setActivityType(ACTIVITY_TYPE_HOME)
+                .setTopActivityType(ACTIVITY_TYPE_HOME)
+                .build();
+        final TransitionInfo.Change homeLeafChange = new TransitionInfo.Change(
+                homeLeafTask.token, new SurfaceControl());
+        homeLeafChange.setMode(TRANSIT_CHANGE);
+        homeLeafChange.setTaskInfo(homeLeafTask);
+        final TransitionInfo mergeTransitionInfo = new TransitionInfoBuilder(TRANSIT_CLOSE)
+                .addChange(homeLeafChange)
+                .addChange(TRANSIT_CLOSE, pausingTask)
+                .build();
+        final IBinder transition = startRecentsTransition(/* synthetic= */ false, animationRunner);
+        mRecentsTransitionHandler.startAnimation(
+                transition, startInfo, new StubTransaction(), new StubTransaction(),
+                mock(Transitions.TransitionFinishCallback.class));
+
+        final SurfaceControl.Transaction startT = new StubTransaction();
+        mRecentsTransitionHandler.findController(transition).merge(
+                mergeTransitionInfo,
+                startT,
+                new StubTransaction(),
+                mock(Transitions.TransitionFinishCallback.class));
+        mMainExecutor.flushAll();
+
+        final ArgumentCaptor<Set<TransitionInfo.Change>> excludedCaptor =
+                ArgumentCaptor.forClass(Set.class);
+        verify(mTransitionLeashManager).setUpLeashes(
+                eq(transition), eq(mergeTransitionInfo), eq(startT), excludedCaptor.capture());
+        assertThat(excludedCaptor.getValue()).contains(homeLeafChange);
+    }
+
+    @EnableFlags(FLAG_ADD_ONE_OFF_HANDLER_LEASHES)
+    @Test
     public void testMerge_consumeBookendTransition() throws Exception {
         // Start and finish the transition
         final IRecentsAnimationRunner animationRunner = mock(IRecentsAnimationRunner.class);

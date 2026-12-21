@@ -1153,15 +1153,24 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
 
             if (addOneOffHandlerLeashes()) {
                 // First figure out which tasks were already part of the transition (and any
-                // non-task participants such as wallpapers, which are not reparented into mInfo's
-                // root on merge and would otherwise be moved under the hidden merged transition
-                // root), so we can exclude them from leash creation. Then create new states for
-                // each new task in the transition capturing the original info. This is necessary
-                // so we still have access to the original surface internally, when finishing.
+                // non-task participants such as wallpapers, or a leaf home task under the already
+                // tracked recents/home root task, which are not reparented into mInfo's root on
+                // merge and would otherwise be moved under the hidden merged transition root), so
+                // we can exclude them from leash creation. Then create new states for each new
+                // task in the transition capturing the original info. This is necessary so we
+                // still have access to the original surface internally, when finishing.
                 final HashSet<TransitionInfo.Change> excluded = new HashSet<>();
                 for (TransitionInfo.Change change : info.getChanges()) {
-                    if (change.getTaskInfo() == null
-                            || mTaskStates.containsKey(change.getContainer())) {
+                    final ActivityManager.RunningTaskInfo changeTaskInfo = change.getTaskInfo();
+                    final boolean isVisibleRecentsHomeLeaf = changeTaskInfo != null
+                            && change.getMode() == TRANSIT_CHANGE
+                            && changeTaskInfo.topActivityType == ACTIVITY_TYPE_HOME
+                            && mRecentsTask != null
+                            && !mPausingSeparateHome
+                            && (change.getFlags() & FLAG_MOVED_TO_TOP) == 0;
+                    if (changeTaskInfo == null
+                            || mTaskStates.containsKey(change.getContainer())
+                            || isVisibleRecentsHomeLeaf) {
                         excluded.add(change);
                         continue;
                     }
