@@ -10,6 +10,7 @@ import android.content.Context;
 import android.os.Build;
 import android.provider.Settings;
 import android.security.KeyChain;
+import android.security.keystore.KeyProperties;
 import android.system.keystore2.KeyEntryResponse;
 import android.util.Base64;
 import android.util.Log;
@@ -70,17 +71,22 @@ public class KeyboxImitationHooks {
                 return response;
             }
 
-            String keyAlgorithm = certificate.getPublicKey().getAlgorithm();
+            String leafKeyAlgorithm = certificate.getPublicKey().getAlgorithm();
+            String keyboxAlgorithm = resolveKeyboxAlgorithm(leafKeyAlgorithm);
 
-            if (!KeyProviderManager.isKeyboxAvailable(keyAlgorithm)) {
+            if (keyboxAlgorithm == null) {
                 dlog("Key attestation spoofing is disabled because no keybox is defined to spoof");
                 return response;
             }
 
-            byte[] modifiedCert = modifyLeafCertificate(certificate, keyAlgorithm);
+            if (!leafKeyAlgorithm.equalsIgnoreCase(keyboxAlgorithm)) {
+                dlog("Signing " + leafKeyAlgorithm + " leaf with " + keyboxAlgorithm + " keybox");
+            }
+
+            byte[] modifiedCert = modifyLeafCertificate(certificate, keyboxAlgorithm);
             if (modifiedCert != null) {
                 response.metadata.certificate = modifiedCert;
-                response.metadata.certificateChain = KeyboxUtils.getCertificateChain(keyAlgorithm);
+                response.metadata.certificateChain = KeyboxUtils.getCertificateChain(keyboxAlgorithm);
             }
         } catch (Exception e) {
             Log.e(TAG, "Error in onGetKeyEntry", e);
@@ -89,8 +95,24 @@ public class KeyboxImitationHooks {
         return response;
     }
 
+    private static String resolveKeyboxAlgorithm(String leafKeyAlgorithm) {
+        if (KeyProviderManager.isKeyboxAvailable(leafKeyAlgorithm)) {
+            return leafKeyAlgorithm;
+        }
+
+        // X.509 allows a certificate with an RSA subject public key to be signed by
+        // an EC issuer. Fall back to the EC keybox for RSA leaves when no RSA
+        // keybox is configured; the leaf still keeps the app's RSA public key.
+        if (KeyProperties.KEY_ALGORITHM_RSA.equalsIgnoreCase(leafKeyAlgorithm)
+                && KeyProviderManager.isKeyboxAvailable(KeyProperties.KEY_ALGORITHM_EC)) {
+            return KeyProperties.KEY_ALGORITHM_EC;
+        }
+
+        return null;
+    }
+
     private static byte[] modifyLeafCertificate(X509Certificate leafCertificate,
-            String keyAlgorithm) throws Exception {
+            String keyboxAlgorithm) throws Exception {
         X509CertificateHolder certificateHolder = new X509CertificateHolder(
                 leafCertificate.getEncoded());
         Extension keyAttestationExtension = certificateHolder.getExtension(KEY_ATTESTATION_OID);
@@ -109,8 +131,8 @@ public class KeyboxImitationHooks {
             teeEnforcedList.add(taggedObject);
         }
 
-        PrivateKey privateKey = KeyboxUtils.getPrivateKey(keyAlgorithm);
-        X509CertificateHolder providerCertHolder = KeyboxUtils.getCertificateHolder(keyAlgorithm);
+        PrivateKey privateKey = KeyboxUtils.getPrivateKey(keyboxAlgorithm);
+        X509CertificateHolder providerCertHolder = KeyboxUtils.getCertificateHolder(keyboxAlgorithm);
 
         X509v3CertificateBuilder certificateBuilder = new X509v3CertificateBuilder(
                 providerCertHolder.getSubject(),
