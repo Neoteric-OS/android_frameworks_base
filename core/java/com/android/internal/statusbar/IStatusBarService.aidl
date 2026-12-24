@@ -269,4 +269,15 @@ interface IStatusBarService
      * Toggles flashlight of the device
      */
     void toggleCameraFlash();
+
+    /**
+     * Clicks or toggles a Quick Settings tile identified by its TileSpec string.
+     */
+    void clickTileBySpec(String tileSpec);
+
+    /**
+     * Queries SystemUI for all currently available platform Quick Settings tiles.
+     * Completes the future with a Bundle containing "specs", "labels", and "icon_res_ids".
+     */
+    void getAvailableQsTiles(in AndroidFuture future /* T=Bundle */);
 }

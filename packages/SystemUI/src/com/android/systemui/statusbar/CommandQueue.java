@@ -65,6 +65,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.VisibleForTesting;
 
 import com.android.internal.annotations.KeepForWeakReference;
+import com.android.internal.infra.AndroidFuture;
 import com.android.internal.os.SomeArgs;
 import com.android.internal.statusbar.DisableStates;
 import com.android.internal.statusbar.IAddTileResultCallback;
@@ -196,6 +197,8 @@ public class CommandQueue extends IStatusBar.Stub implements
     private static final int MSG_ON_DISPLAY_INFO_CHANGED = 90 << MSG_SHIFT;
     private static final int MSG_ON_CONFIGURATION_CHANGED = 91 << MSG_SHIFT;
     private static final int MSG_TOGGLE_CAMERA_FLASH = 92 << MSG_SHIFT;
+    private static final int MSG_CLICK_QS_TILE_BY_SPEC = 93 << MSG_SHIFT;
+    private static final int MSG_GET_AVAILABLE_QS_TILES = 94 << MSG_SHIFT;
 
     public static final int FLAG_EXCLUDE_NONE = 0;
     public static final int FLAG_EXCLUDE_SEARCH_PANEL = 1 << 0;
@@ -624,6 +627,16 @@ public class CommandQueue extends IStatusBar.Stub implements
          * @see IStatusBar#onConfigurationChanged()
          */
         default void onConfigurationChanged() {}
+
+        /**
+         * @see IStatusBar#clickQsTileBySpec(String)
+         */
+        default void clickTileBySpec(String tileSpec) {}
+
+        /**
+         * @see IStatusBar#getAvailableQsTiles(AndroidFuture)
+         */
+        default void getAvailableQsTiles(AndroidFuture<Bundle> future) {}
 
         /**
          * @see IStatusBar#toggleCameraFlash
@@ -1628,6 +1641,26 @@ public class CommandQueue extends IStatusBar.Stub implements
         }
     }
 
+    @Override
+    public void clickQsTileBySpec(String tileSpec) {
+        if (tileSpec == null) {
+            return;
+        }
+        synchronized (mLock) {
+            mHandler.obtainMessage(MSG_CLICK_QS_TILE_BY_SPEC, tileSpec).sendToTarget();
+        }
+    }
+
+    @Override
+    public void getAvailableQsTiles(AndroidFuture future) {
+        if (future == null) {
+            return;
+        }
+        synchronized (mLock) {
+            mHandler.obtainMessage(MSG_GET_AVAILABLE_QS_TILES, future).sendToTarget();
+        }
+    }
+
     private final class H extends Handler {
         private H(Looper l) {
             super(l);
@@ -2207,6 +2240,19 @@ public class CommandQueue extends IStatusBar.Stub implements
                         mCallbacks.get(i).toggleCameraFlash();
                     }
                     break;
+                case MSG_CLICK_QS_TILE_BY_SPEC:
+                    for (Callbacks callback : mCallbacks) {
+                        callback.clickTileBySpec((String) msg.obj);
+                    }
+                    break;
+                case MSG_GET_AVAILABLE_QS_TILES: {
+                    @SuppressWarnings("unchecked")
+                    AndroidFuture<Bundle> future = (AndroidFuture<Bundle>) msg.obj;
+                    for (Callbacks callback : mCallbacks) {
+                        callback.getAvailableQsTiles(future);
+                    }
+                    break;
+                }
             }
         }
     }

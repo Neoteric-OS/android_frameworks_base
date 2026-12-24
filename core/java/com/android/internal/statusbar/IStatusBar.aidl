@@ -35,6 +35,7 @@ import android.os.UserHandle;
 import android.view.KeyEvent;
 import android.service.notification.StatusBarNotification;
 
+import com.android.internal.infra.AndroidFuture;
 import com.android.internal.statusbar.DisableStates;
 import com.android.internal.statusbar.IAddTileResultCallback;
 import com.android.internal.statusbar.IUndoMediaTransferCallback;
@@ -448,4 +449,14 @@ oneway interface IStatusBar
      * Toggles flashlight of the device
      */
     void toggleCameraFlash();
+
+    /**
+     * Clicks or toggles a Quick Settings tile identified by its TileSpec string.
+     */
+    void clickQsTileBySpec(String tileSpec);
+
+    /**
+     * Queries SystemUI for all currently available platform Quick Settings tiles.
+     */
+    void getAvailableQsTiles(in AndroidFuture future);
 }

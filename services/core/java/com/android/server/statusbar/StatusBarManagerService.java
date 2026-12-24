@@ -982,6 +982,30 @@ public class StatusBarManagerService extends IStatusBarService.Stub implements D
     }
 
     @Override
+    public void clickTileBySpec(String tileSpec) {
+        enforceStatusBarOrShell();
+        enforceValidCallingUser();
+
+        runWithStatusBarIfPresent(bar -> bar.clickQsTileBySpec(tileSpec));
+    }
+
+    @Override
+    public void getAvailableQsTiles(@NonNull AndroidFuture future) {
+        if (mContext.checkCallingOrSelfPermission(android.Manifest.permission.STATUS_BAR_SERVICE)
+                != PackageManager.PERMISSION_GRANTED) {
+            enforceStatusBarOrShell();
+        }
+        enforceValidCallingUser();
+
+        if (future == null) {
+            return;
+        }
+        if (!runWithStatusBarIfPresent(bar -> bar.getAvailableQsTiles(future))) {
+            future.complete(new Bundle());
+        }
+    }
+
+    @Override
     public void handleSystemKey(KeyEvent key) throws RemoteException {
         enforceValidCallingUser();
 
