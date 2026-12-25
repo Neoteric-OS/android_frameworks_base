@@ -23,6 +23,7 @@ import com.android.internal.org.bouncycastle.asn1.ASN1Integer;
 import com.android.internal.org.bouncycastle.asn1.ASN1ObjectIdentifier;
 import com.android.internal.org.bouncycastle.asn1.ASN1OctetString;
 import com.android.internal.org.bouncycastle.asn1.ASN1Sequence;
+import com.android.internal.org.bouncycastle.asn1.ASN1Set;
 import com.android.internal.org.bouncycastle.asn1.ASN1TaggedObject;
 import com.android.internal.org.bouncycastle.asn1.DEROctetString;
 import com.android.internal.org.bouncycastle.asn1.DERSequence;
@@ -55,6 +56,8 @@ public class KeyboxImitationHooks {
             "1.3.6.1.4.1.11129.2.1.17");
     private static final ASN1ObjectIdentifier AUTHORITY_KEY_IDENTIFIER_OID = new ASN1ObjectIdentifier(
             "2.5.29.35");
+    private static final int TAG_PURPOSE = 1;
+    private static final int KEY_PURPOSE_ATTEST_KEY = 7;
 
     public static KeyEntryResponse onGetKeyEntry(KeyEntryResponse response) {
         if (response == null || response.metadata == null) return response;
@@ -71,22 +74,33 @@ public class KeyboxImitationHooks {
                 return response;
             }
 
+            // A leaf attested by a caller-supplied app attestation key (PURPOSE_ATTEST_KEY /
+            // setAttestKeyAlias) has no certificate chain of its own: KeyMint returns only the
+            // leaf, which is signed by the app's attestation key. Keep its original issuer so it
+            // still belongs to that app attestation key, and sign the rewritten leaf with the
+            // keybox key. The app attestation key's rewritten certificate is given the matching
+            // keybox public key below, so leaf -> app attest key -> keybox chain stays valid.
+            boolean appAttestedLeaf = response.metadata.certificateChain == null
+                    || response.metadata.certificateChain.length == 0;
+
             String leafKeyAlgorithm = certificate.getPublicKey().getAlgorithm();
             String keyboxAlgorithm = resolveKeyboxAlgorithm(leafKeyAlgorithm);
-
             if (keyboxAlgorithm == null) {
                 dlog("Key attestation spoofing is disabled because no keybox is defined to spoof");
                 return response;
             }
-
             if (!leafKeyAlgorithm.equalsIgnoreCase(keyboxAlgorithm)) {
                 dlog("Signing " + leafKeyAlgorithm + " leaf with " + keyboxAlgorithm + " keybox");
             }
 
-            byte[] modifiedCert = modifyLeafCertificate(certificate, keyboxAlgorithm);
+            byte[] modifiedCert = modifyLeafCertificate(certificate, keyboxAlgorithm,
+                    appAttestedLeaf);
             if (modifiedCert != null) {
                 response.metadata.certificate = modifiedCert;
-                response.metadata.certificateChain = KeyboxUtils.getCertificateChain(keyboxAlgorithm);
+                if (!appAttestedLeaf) {
+                    response.metadata.certificateChain =
+                            KeyboxUtils.getCertificateChain(keyboxAlgorithm);
+                }
             }
         } catch (Exception e) {
             Log.e(TAG, "Error in onGetKeyEntry", e);
@@ -112,13 +126,14 @@ public class KeyboxImitationHooks {
     }
 
     private static byte[] modifyLeafCertificate(X509Certificate leafCertificate,
-            String keyboxAlgorithm) throws Exception {
+            String keyboxAlgorithm, boolean appAttestedLeaf) throws Exception {
         X509CertificateHolder certificateHolder = new X509CertificateHolder(
                 leafCertificate.getEncoded());
         Extension keyAttestationExtension = certificateHolder.getExtension(KEY_ATTESTATION_OID);
         ASN1Sequence keyAttestationSequence = ASN1Sequence.getInstance(
                 keyAttestationExtension.getExtnValue().getOctets());
         ASN1Encodable[] keyAttestationEncodables = keyAttestationSequence.toArray();
+        ASN1Sequence softwareEnforcedSequence = (ASN1Sequence) keyAttestationEncodables[6];
         ASN1Sequence teeEnforcedSequence = (ASN1Sequence) keyAttestationEncodables[7];
         List<ASN1TaggedObject> teeEnforcedList = new ArrayList<>();
 
@@ -131,16 +146,26 @@ public class KeyboxImitationHooks {
             teeEnforcedList.add(taggedObject);
         }
 
+        // App attestation keys are CA certificates with PURPOSE_ATTEST_KEY. Rewritten children
+        // are signed by the keybox key while keeping their issuer as the app attestation key
+        // subject, so the rewritten app attestation key must also expose the keybox public key
+        // for the leaf -> app attest key -> keybox chain to verify.
+        boolean isAttestationKey = hasAttestationKeyPurpose(softwareEnforcedSequence)
+                || hasAttestationKeyPurpose(teeEnforcedSequence)
+                || leafCertificate.getBasicConstraints() >= 0;
+
         PrivateKey privateKey = KeyboxUtils.getPrivateKey(keyboxAlgorithm);
         X509CertificateHolder providerCertHolder = KeyboxUtils.getCertificateHolder(keyboxAlgorithm);
 
         X509v3CertificateBuilder certificateBuilder = new X509v3CertificateBuilder(
-                providerCertHolder.getSubject(),
+                appAttestedLeaf ? certificateHolder.getIssuer() : providerCertHolder.getSubject(),
                 certificateHolder.getSerialNumber(),
                 certificateHolder.getNotBefore(),
                 certificateHolder.getNotAfter(),
                 certificateHolder.getSubject(),
-                certificateHolder.getSubjectPublicKeyInfo()
+                isAttestationKey
+                        ? providerCertHolder.getSubjectPublicKeyInfo()
+                        : certificateHolder.getSubjectPublicKeyInfo()
         );
 
         // Choose a signature algorithm that matches the private key we are signing with.
@@ -230,6 +255,41 @@ public class KeyboxImitationHooks {
         }
 
         return certificateBuilder.build(contentSigner).getEncoded();
+    }
+
+    private static boolean hasAttestationKeyPurpose(ASN1Sequence authorizationList) {
+        if (authorizationList == null) {
+            return false;
+        }
+        for (ASN1Encodable encodable : authorizationList) {
+            if (!(encodable instanceof ASN1TaggedObject)) {
+                continue;
+            }
+            ASN1TaggedObject taggedObject = (ASN1TaggedObject) encodable;
+            if (taggedObject.getTagNo() != TAG_PURPOSE) {
+                continue;
+            }
+            try {
+                ASN1Encodable baseObject = taggedObject.getBaseObject();
+                ASN1Encodable[] purposes;
+                if (baseObject instanceof ASN1Set) {
+                    purposes = ((ASN1Set) baseObject).toArray();
+                } else if (baseObject instanceof ASN1Sequence) {
+                    purposes = ((ASN1Sequence) baseObject).toArray();
+                } else {
+                    continue;
+                }
+                for (ASN1Encodable purpose : purposes) {
+                    if (purpose instanceof ASN1Integer
+                            && ((ASN1Integer) purpose).getValue().intValue()
+                                    == KEY_PURPOSE_ATTEST_KEY) {
+                        return true;
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return false;
     }
 
     private static int getOsVersion() {
