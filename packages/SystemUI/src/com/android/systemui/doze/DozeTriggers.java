@@ -336,6 +336,11 @@ public class DozeTriggers implements DozeMachine.Part {
                 if (isNear != null && isNear) {
                     // In pocket, drop event.
                     mDozeLog.traceSensorEventDropped(pulseReason, "prox reporting near");
+                    if (isTap) {
+                        // Single tap does not immediately re-register itself, so re-arm it
+                        // when the event is dropped and the screen stays off.
+                        mDozeSensors.reRegisterSensor(pulseReason);
+                    }
                     return;
                 }
                 if (isDoubleTap || isTap) {

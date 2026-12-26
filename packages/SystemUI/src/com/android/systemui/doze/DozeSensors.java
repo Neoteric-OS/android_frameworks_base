@@ -470,6 +470,18 @@ public class DozeSensors {
         }
     }
 
+    /**
+     * Re-arm the given trigger sensor after its event was dropped, e.g. because proximity
+     * reported near. This is needed for sensors with immediatelyReRegister disabled.
+     */
+    public void reRegisterSensor(int pulseReason) {
+        for (TriggerSensor s : mTriggerSensors) {
+            if (s.mPulseReason == pulseReason) {
+                s.updateListening();
+            }
+        }
+    }
+
     public void onUserSwitched() {
         for (TriggerSensor s : mTriggerSensors) {
             s.updateListening();
