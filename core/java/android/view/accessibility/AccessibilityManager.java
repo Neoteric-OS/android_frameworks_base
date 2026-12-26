@@ -75,6 +75,7 @@ import com.android.internal.accessibility.common.ShortcutConstants;
 import com.android.internal.accessibility.common.ShortcutConstants.UserShortcutType;
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.util.IntPair;
+import com.android.internal.util.neoteric.HideAccessibilityStatusUtils;
 
 import org.xmlpull.v1.XmlPullParserException;
 
@@ -255,6 +256,9 @@ public final class AccessibilityManager {
 
     @UnsupportedAppUsage
     final int mUserId;
+
+    private final Context mContext;
+    private volatile Boolean mHideAccessibilityStatus;
 
     @UnsupportedAppUsage
     final Handler mHandler;
@@ -477,6 +481,10 @@ public final class AccessibilityManager {
         public void notifyServicesStateChanged(long updatedUiTimeout) {
             updateUiTimeout(updatedUiTimeout);
 
+            if (shouldHideAccessibilityStatus()) {
+                return;
+            }
+
             final ArrayMap<AccessibilityServicesStateChangeListener, Executor> listeners;
             synchronized (mLock) {
                 if (mServicesStateChangeListeners.isEmpty()) {
@@ -551,6 +559,7 @@ public final class AccessibilityManager {
         mCallback = new MyCallback();
         mHandler = new Handler(context.getMainLooper(), mCallback);
         mUserId = userId;
+        mContext = context;
         synchronized (mLock) {
             initialFocusAppearanceLocked(context.getResources());
             tryConnectToServiceLocked(service);
@@ -575,6 +584,7 @@ public final class AccessibilityManager {
         mCallback = new MyCallback();
         mHandler = handler;
         mUserId = userId;
+        mContext = context;
         synchronized (mLock) {
             initialFocusAppearanceLocked(context.getResources());
             if (serviceConnect) {
@@ -635,10 +645,25 @@ public final class AccessibilityManager {
      * @return True if accessibility is enabled, false otherwise.
      */
     public boolean isEnabled() {
+        if (shouldHideAccessibilityStatus()) {
+            return false;
+        }
         synchronized (mLock) {
             return mIsEnabled || hasAnyDirectConnection()
                     || (mAccessibilityPolicy != null && mAccessibilityPolicy.isEnabled(mIsEnabled));
         }
+    }
+
+    private boolean shouldHideAccessibilityStatus() {
+        if (mContext == null) {
+            return false;
+        }
+        if (mHideAccessibilityStatus == null) {
+            mHideAccessibilityStatus =
+                    HideAccessibilityStatusUtils.shouldHideAccessibilityStatus(
+                            mContext.getContentResolver(), mContext.getPackageName());
+        }
+        return mHideAccessibilityStatus;
     }
 
     /**
@@ -725,6 +750,9 @@ public final class AccessibilityManager {
      * @return True if touch exploration is enabled, false otherwise.
      */
     public boolean isTouchExplorationEnabled() {
+        if (shouldHideAccessibilityStatus()) {
+            return false;
+        }
         synchronized (mLock) {
             IAccessibilityManager service = getServiceLocked();
             if (service == null) {
@@ -746,6 +774,9 @@ public final class AccessibilityManager {
      */
     @FlaggedApi(com.android.graphics.hwui.flags.Flags.FLAG_HIGH_CONTRAST_TEXT_SMALL_TEXT_RECT)
     public boolean isHighContrastTextEnabled() {
+        if (shouldHideAccessibilityStatus()) {
+            return false;
+        }
         synchronized (mLock) {
             IAccessibilityManager service = getServiceLocked();
             if (service == null) {
@@ -899,6 +930,9 @@ public final class AccessibilityManager {
      * @return An unmodifiable list with {@link AccessibilityServiceInfo}s.
      */
     public List<AccessibilityServiceInfo> getInstalledAccessibilityServiceList() {
+        if (shouldHideAccessibilityStatus()) {
+            return Collections.emptyList();
+        }
         final IAccessibilityManager service;
         final int userId;
         synchronized (mLock) {
@@ -934,6 +968,9 @@ public final class AccessibilityManager {
      */
     public List<AccessibilityServiceInfo> getEnabledAccessibilityServiceList(
             int feedbackTypeFlags, int userId) {
+        if (shouldHideAccessibilityStatus()) {
+            return Collections.emptyList();
+        }
         final IAccessibilityManager service;
         synchronized (mLock) {
             service = getServiceLocked();
@@ -2127,6 +2164,9 @@ public final class AccessibilityManager {
      * @return {@code true} if the audio description is enabled, {@code false} otherwise.
      */
     public boolean isAudioDescriptionRequested() {
+        if (shouldHideAccessibilityStatus()) {
+            return false;
+        }
         synchronized (mLock) {
             IAccessibilityManager service = getServiceLocked();
             if (service == null) {
@@ -2166,6 +2206,9 @@ public final class AccessibilityManager {
      * @hide
      */
     public boolean isSystemAudioCaptioningUiEnabled(int userId) {
+        if (shouldHideAccessibilityStatus()) {
+            return false;
+        }
         final IAccessibilityManager service;
         synchronized (mLock) {
             service = getServiceLocked();
@@ -2471,6 +2514,9 @@ public final class AccessibilityManager {
      * @hide
      */
     public void notifyAccessibilityStateChanged() {
+        if (shouldHideAccessibilityStatus()) {
+            return;
+        }
         final boolean isEnabled;
         final ArrayMap<AccessibilityStateChangeListener, Handler> listeners;
         synchronized (mLock) {
@@ -2493,6 +2539,9 @@ public final class AccessibilityManager {
      * Notifies the registered {@link TouchExplorationStateChangeListener}s.
      */
     private void notifyTouchExplorationStateChanged() {
+        if (shouldHideAccessibilityStatus()) {
+            return;
+        }
         final boolean isTouchExplorationEnabled;
         final ArrayMap<TouchExplorationStateChangeListener, Handler> listeners;
         synchronized (mLock) {
@@ -2515,6 +2564,9 @@ public final class AccessibilityManager {
      * Notifies the registered {@link HighContrastTextStateChangeListener}s.
      */
     private void notifyHighContrastTextStateChanged() {
+        if (shouldHideAccessibilityStatus()) {
+            return;
+        }
         final boolean isHighTextContrastEnabled;
         final ArrayMap<HighContrastTextStateChangeListener, Executor> listeners;
         synchronized (mLock) {
@@ -2537,6 +2589,9 @@ public final class AccessibilityManager {
      * Notifies the registered {@link AudioDescriptionStateChangeListener}s.
      */
     private void notifyAudioDescriptionbyDefaultStateChanged() {
+        if (shouldHideAccessibilityStatus()) {
+            return;
+        }
         final boolean isAudioDescriptionByDefaultRequested;
         final ArrayMap<AudioDescriptionRequestedChangeListener, Executor> listeners;
         synchronized (mLock) {

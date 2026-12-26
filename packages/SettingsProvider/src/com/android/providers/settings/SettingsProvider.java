@@ -132,6 +132,7 @@ import com.android.internal.display.BrightnessUtils;
 import com.android.internal.display.RefreshRateSettingsUtils;
 import com.android.internal.os.BackgroundThread;
 import com.android.internal.util.FrameworkStatsLog;
+import com.android.internal.util.neoteric.HideAccessibilityStatusUtils;
 import com.android.internal.util.neoteric.HideDeveloperStatusUtils;
 import com.android.providers.settings.SettingsState.Setting;
 
@@ -470,7 +471,8 @@ public class SettingsProvider extends ContentProvider {
                 // Config settings are applicable only for the default device, hence pass
                 // Context.DEVICE_ID_DEFAULT as the deviceId.
                 return packageValueForCallResult(SETTINGS_TYPE_CONFIG, name, requestingUserId,
-                        Context.DEVICE_ID_DEFAULT, setting, isTrackingGeneration(args), false);
+                        Context.DEVICE_ID_DEFAULT, setting, isTrackingGeneration(args), false,
+                        false);
             }
             case Settings.CALL_METHOD_GET_GLOBAL -> {
                 Setting setting = getGlobalSetting(name);
@@ -478,7 +480,8 @@ public class SettingsProvider extends ContentProvider {
                 // Context.DEVICE_ID_DEFAULT as the deviceId.
                 return packageValueForCallResult(SETTINGS_TYPE_GLOBAL, name, requestingUserId,
                         Context.DEVICE_ID_DEFAULT, setting, isTrackingGeneration(args),
-                        shouldHideDevStatusForCaller(name));
+                        shouldHideDevStatusForCaller(name),
+                        shouldHideAccessibilityStatusForCaller(name));
             }
             case Settings.CALL_METHOD_GET_SECURE -> {
                 Setting setting = getSecureSetting(name, requestingUserId, callingDeviceId);
@@ -490,7 +493,8 @@ public class SettingsProvider extends ContentProvider {
                 }
                 return packageValueForCallResult(SETTINGS_TYPE_SECURE, name, requestingUserId,
                         callingDeviceId, setting, isTrackingGeneration(args),
-                        shouldHideDevStatusForCaller(name));
+                        shouldHideDevStatusForCaller(name),
+                        shouldHideAccessibilityStatusForCaller(name));
             }
             case Settings.CALL_METHOD_GET_SYSTEM -> {
                 Setting setting = getSystemSetting(name, requestingUserId, callingDeviceId);
@@ -502,7 +506,8 @@ public class SettingsProvider extends ContentProvider {
                 }
                 return packageValueForCallResult(SETTINGS_TYPE_SYSTEM, name, requestingUserId,
                         callingDeviceId, setting, isTrackingGeneration(args),
-                        shouldHideDevStatusForCaller(name));
+                        shouldHideDevStatusForCaller(name),
+                        shouldHideAccessibilityStatusForCaller(name));
             }
             case Settings.CALL_METHOD_PUT_CONFIG -> {
                 String value = getSettingValue(args);
@@ -671,7 +676,8 @@ public class SettingsProvider extends ContentProvider {
                     Setting setting = getGlobalSetting(args.name);
                     return packageSettingForQuery(setting, normalizedProjection,
                             sReadableGlobalSettingsWithRedactedValue,
-                            shouldHideDevStatusForCaller(args.name));
+                            shouldHideDevStatusForCaller(args.name),
+                            shouldHideAccessibilityStatusForCaller(args.name));
                 } else {
                     return getAllGlobalSettings(projection);
                 }
@@ -682,7 +688,8 @@ public class SettingsProvider extends ContentProvider {
                     Setting setting = getSecureSetting(args.name, userId, callingDeviceId);
                     return packageSettingForQuery(setting, normalizedProjection,
                             sReadableSecureSettingsWithRedactedValue,
-                            shouldHideDevStatusForCaller(args.name));
+                            shouldHideDevStatusForCaller(args.name),
+                            shouldHideAccessibilityStatusForCaller(args.name));
                 } else {
                     return getAllSecureSettings(userId, Context.DEVICE_ID_DEFAULT, projection);
                 }
@@ -693,7 +700,8 @@ public class SettingsProvider extends ContentProvider {
                     Setting setting = getSystemSetting(args.name, userId, callingDeviceId);
                     return packageSettingForQuery(setting, normalizedProjection,
                             sReadableSystemSettingsWithRedactedValue,
-                            shouldHideDevStatusForCaller(args.name));
+                            shouldHideDevStatusForCaller(args.name),
+                            shouldHideAccessibilityStatusForCaller(args.name));
                 } else {
                     return getAllSystemSettings(userId, Context.DEVICE_ID_DEFAULT, projection);
                 }
@@ -1543,6 +1551,7 @@ public class SettingsProvider extends ContentProvider {
 
         final String callingPackage = getCallingPackage();
         final String hideDevStatusApps = getHideDeveloperStatusValue();
+        final String hideAccessibilityStatusApps = getHideAccessibilityStatusValue();
 
         synchronized (mLock) {
             // Get the settings.
@@ -1574,10 +1583,19 @@ public class SettingsProvider extends ContentProvider {
                 if (setting == null || setting.isNull()) {
                     continue;
                 }
-                String value = HideDeveloperStatusUtils.shouldHideDevStatus(
-                        callingPackage, name, hideDevStatusApps)
-                        ? "0"
-                        : getEffectiveValue(setting, sReadableGlobalSettingsWithRedactedValue);
+                String value;
+                if (HideDeveloperStatusUtils.shouldHideDevStatus(
+                        callingPackage, name, hideDevStatusApps)) {
+                    value = "0";
+                } else if (HideAccessibilityStatusUtils.shouldHideAccessibilityStatus(
+                        callingPackage, name, hideAccessibilityStatusApps)) {
+                    value = HideAccessibilityStatusUtils.getHiddenValue(name);
+                    if (value == null) {
+                        continue;
+                    }
+                } else {
+                    value = getEffectiveValue(setting, sReadableGlobalSettingsWithRedactedValue);
+                }
                 appendSettingToCursor(result, String.valueOf(setting.getId()), setting.getName(),
                         value, String.valueOf(setting.isValuePreservedInRestore()));
             }
@@ -1739,6 +1757,7 @@ public class SettingsProvider extends ContentProvider {
         final PackageInfo ssaidCallingPkg = getCallingPackageInfo(ssaidUserId);
         final String callingPackage = getCallingPackage();
         final String hideDevStatusApps = getHideDeveloperStatusValue();
+        final String hideAccessibilityStatusApps = getHideAccessibilityStatusValue();
 
         synchronized (mLock) {
             List<String> names = getSettingsNamesLocked(SETTINGS_TYPE_SECURE, callingUserId,
@@ -1782,10 +1801,19 @@ public class SettingsProvider extends ContentProvider {
                     continue;
                 }
 
-                String value = HideDeveloperStatusUtils.shouldHideDevStatus(
-                        callingPackage, name, hideDevStatusApps)
-                        ? "0"
-                        : getEffectiveValue(setting, sReadableSecureSettingsWithRedactedValue);
+                String value;
+                if (HideDeveloperStatusUtils.shouldHideDevStatus(
+                        callingPackage, name, hideDevStatusApps)) {
+                    value = "0";
+                } else if (HideAccessibilityStatusUtils.shouldHideAccessibilityStatus(
+                        callingPackage, name, hideAccessibilityStatusApps)) {
+                    value = HideAccessibilityStatusUtils.getHiddenValue(name);
+                    if (value == null) {
+                        continue;
+                    }
+                } else {
+                    value = getEffectiveValue(setting, sReadableSecureSettingsWithRedactedValue);
+                }
                 appendSettingToCursor(result, String.valueOf(setting.getId()), setting.getName(),
                         value, String.valueOf(setting.isValuePreservedInRestore()));
             }
@@ -2041,6 +2069,7 @@ public class SettingsProvider extends ContentProvider {
         final int callingUserId = resolveCallingUserIdEnforcingPermissions(userId);
         final String callingPackage = getCallingPackage();
         final String hideDevStatusApps = getHideDeveloperStatusValue();
+        final String hideAccessibilityStatusApps = getHideAccessibilityStatusValue();
 
         synchronized (mLock) {
             List<String> names = getSettingsNamesLocked(SETTINGS_TYPE_SYSTEM, callingUserId,
@@ -2068,10 +2097,19 @@ public class SettingsProvider extends ContentProvider {
                 if (setting == null || setting.isNull()) {
                     continue;
                 }
-                String value = HideDeveloperStatusUtils.shouldHideDevStatus(
-                        callingPackage, name, hideDevStatusApps)
-                        ? "0"
-                        : getEffectiveValue(setting, sReadableSystemSettingsWithRedactedValue);
+                String value;
+                if (HideDeveloperStatusUtils.shouldHideDevStatus(
+                        callingPackage, name, hideDevStatusApps)) {
+                    value = "0";
+                } else if (HideAccessibilityStatusUtils.shouldHideAccessibilityStatus(
+                        callingPackage, name, hideAccessibilityStatusApps)) {
+                    value = HideAccessibilityStatusUtils.getHiddenValue(name);
+                    if (value == null) {
+                        continue;
+                    }
+                } else {
+                    value = getEffectiveValue(setting, sReadableSystemSettingsWithRedactedValue);
+                }
                 appendSettingToCursor(result, String.valueOf(setting.getId()), setting.getName(),
                         value, String.valueOf(setting.isValuePreservedInRestore()));
             }
@@ -2915,12 +2953,38 @@ public class SettingsProvider extends ContentProvider {
                 getCallingPackage(), name, getHideDeveloperStatusValue());
     }
 
+    @Nullable
+    private String getHideAccessibilityStatusValue() {
+        synchronized (mLock) {
+            Setting setting = mSettingsRegistry.getSettingLocked(SETTINGS_TYPE_SECURE,
+                    UserHandle.getCallingUserId(), Context.DEVICE_ID_DEFAULT,
+                    Settings.Secure.HIDE_ACCESSIBILITY_STATUS);
+            return (setting == null || setting.isNull()) ? null : setting.getValue();
+        }
+    }
+
+    private boolean shouldHideAccessibilityStatusForCaller(@Nullable String name) {
+        if (!HideAccessibilityStatusUtils.isSettingToHide(name)) {
+            return false;
+        }
+        return HideAccessibilityStatusUtils.shouldHideAccessibilityStatus(
+                getCallingPackage(), name, getHideAccessibilityStatusValue());
+    }
+
     private Bundle packageValueForCallResult(int type, @NonNull String name, int userId,
             int deviceId, @Nullable Setting setting, boolean trackingGeneration,
-            boolean hideDevStatus) {
+            boolean hideDevStatus, boolean hideAccessibilityStatus) {
+        final String hiddenAccessibilityValue = hideAccessibilityStatus
+                ? HideAccessibilityStatusUtils.getHiddenValue(name) : null;
         if (!trackingGeneration) {
             if (hideDevStatus) {
                 return Bundle.forPair(Settings.NameValueTable.VALUE, "0");
+            }
+            if (hideAccessibilityStatus) {
+                if (hiddenAccessibilityValue == null) {
+                    return NULL_SETTING_BUNDLE;
+                }
+                return Bundle.forPair(Settings.NameValueTable.VALUE, hiddenAccessibilityValue);
             }
             if (setting == null || setting.isNull()) {
                 return NULL_SETTING_BUNDLE;
@@ -2930,9 +2994,14 @@ public class SettingsProvider extends ContentProvider {
         Bundle result = new Bundle();
         ArrayMap<String, String> redactedSettingsMap = getRedactedSettingsMap(type);
 
-        String value = hideDevStatus
-                ? "0"
-                : getEffectiveValue(setting, redactedSettingsMap);
+        String value;
+        if (hideDevStatus) {
+            value = "0";
+        } else if (hideAccessibilityStatus) {
+            value = hiddenAccessibilityValue;
+        } else {
+            value = getEffectiveValue(setting, redactedSettingsMap);
+        }
         result.putString(Settings.NameValueTable.VALUE, value);
 
         synchronized (mLock) {
@@ -3157,15 +3226,25 @@ public class SettingsProvider extends ContentProvider {
     }
 
     private static MatrixCursor packageSettingForQuery(Setting setting, String[] projection,
-            ArrayMap<String, String> redactedSettingsMap, boolean hideDevStatus) {
+            ArrayMap<String, String> redactedSettingsMap, boolean hideDevStatus,
+            boolean hideAccessibilityStatus) {
         if (setting.isNull()) {
             return new MatrixCursor(projection, 0);
         }
 
+        String value;
+        if (hideDevStatus) {
+            value = "0";
+        } else if (hideAccessibilityStatus) {
+            value = HideAccessibilityStatusUtils.getHiddenValue(setting.getName());
+            if (value == null) {
+                return new MatrixCursor(projection, 0);
+            }
+        } else {
+            value = getEffectiveValue(setting, redactedSettingsMap);
+        }
+
         MatrixCursor cursor = new MatrixCursor(projection, 1);
-        String value = hideDevStatus
-                ? "0"
-                : getEffectiveValue(setting, redactedSettingsMap);
         appendSettingToCursor(cursor, String.valueOf(setting.getId()), setting.getName(), value,
                 String.valueOf(setting.isValuePreservedInRestore()));
         return cursor;
