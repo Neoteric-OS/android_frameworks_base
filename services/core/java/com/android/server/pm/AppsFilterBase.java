@@ -56,6 +56,7 @@ import com.android.server.utils.WatchedSparseSetArray;
 import java.io.PrintWriter;
 import java.util.Arrays;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -329,13 +330,113 @@ public abstract class AppsFilterBase implements AppsFilterSnapshot {
 
     private static final String PACKAGE_SYSTEMUI = "com.android.systemui";
 
+    /** Root managers, hooking frameworks and root-cloaking apps. */
+    private static final Set<String> ROOT_PACKAGES = Set.of(
+            "com.topjohnwu.magisk",
+            "io.github.vvb2060.magisk",
+            "io.github.huskydg.magisk",
+            "eu.chainfire.supersu",
+            "com.koushikdutta.superuser",
+            "com.noshufou.android.su",
+            "com.noshufou.android.su.elite",
+            "com.thirdparty.superuser",
+            "com.yellowes.su",
+            "me.weishu.kernelsu",
+            "com.rifsxd.ksunext",
+            "me.bmax.apatch",
+            "com.kingroot.kinguser",
+            "com.kingo.root",
+            "com.smedialink.oneclickroot",
+            "com.zhiqupk.root.global",
+            "com.alephzain.framaroot",
+            "com.devadvance.rootcloak",
+            "com.devadvance.rootcloakplus",
+            "de.robv.android.xposed.installer",
+            "com.saurik.substrate",
+            "com.amphoras.hidemyroot",
+            "com.amphoras.hidemyrootadfree",
+            "com.formyhm.hiderootPremium",
+            "com.formyhm.hideroot",
+            "com.koushikdutta.rommanager",
+            "com.koushikdutta.rommanager.license",
+            "com.dimonvideo.luckypatcher",
+            "com.chelpus.lackypatch",
+            "com.chelpus.luckypatcher",
+            "com.solohsu.android.edxp.manager",
+            "org.meowcat.edxposed.manager",
+            "org.lsposed.manager",
+            "com.android.vending.billing.InAppBillingService.COIN",
+            "com.android.vending.billing.InAppBillingService.LUCK",
+            "com.blackmartalpha",
+            "org.blackmart.market",
+            "com.allinone.free",
+            "com.repodroid.app",
+            "org.creeplays.hack",
+            "com.baseappfull.fwd",
+            "com.zmapp",
+            "com.dv.marketmod.installer",
+            "org.mobilism.android",
+            "com.android.wp.net.log",
+            "com.android.camera.update",
+            "com.xmodgame",
+            "com.cih.game_cih",
+            "com.charles.lpoqasert",
+            "catch_.me_.if_.you_.can_",
+            "cc.madkite.freedom",
+            "com.ramdroid.appquarantine",
+            "com.ramdroid.appquarantinepro",
+            "com.zachspong.temprootremovejb",
+            "com.dergoogler.mmrl",
+            "bin.mt.plus"
+    );
+
+    private static final Set<String> ROM_PACKAGES_EXACT = Set.of(
+            "lineageos.platform",
+            "org.lineageos.platform"
+    );
+
+    private static final String[] ROM_PACKAGE_PREFIXES = {
+            "org.calyxos.",
+            "org.lineageos.",
+            "org.lunaris.",
+            "org.omnirom.",
+            "org.protonaosp.",
+            "co.aospa.",
+            "com.android.axion.",
+            "com.axion.",
+            "com.crdroid.",
+            "com.libremobileos.",
+            "io.chaldeaprjkt.",
+            "org.neoteric.",
+            "com.neoteric.",
+            "org.evolution.",
+            "lineageos."
+    };
+
+    private static boolean isRomPackage(@NonNull String packageName) {
+        for (String prefix : ROM_PACKAGE_PREFIXES) {
+            if (packageName.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
-     * Checks if a package should be hidden based on the user-configured hidden app list.
+     * Checks if a package should be hidden based on the built-in root/ROM filter or the
+     * user-configured hidden app list.
      */
     public static boolean isHiddenPackage(@Nullable String packageName,
             @Nullable ContentResolver contentResolver) {
-        return packageName != null
-                && HideAppListUtils.shouldHideAppList(contentResolver, packageName);
+        if (packageName == null) {
+            return false;
+        }
+        if (ROOT_PACKAGES.contains(packageName)
+                || ROM_PACKAGES_EXACT.contains(packageName)
+                || isRomPackage(packageName)) {
+            return true;
+        }
+        return HideAppListUtils.shouldHideAppList(contentResolver, packageName);
     }
 
     /**
@@ -429,17 +530,35 @@ public abstract class AppsFilterBase implements AppsFilterSnapshot {
             Trace.traceBegin(TRACE_TAG_PACKAGE_MANAGER, "shouldFilterApplication");
         }
         try {
-            int callingAppId = UserHandle.getAppId(callingUid);
-            if (callingAppId < Process.FIRST_APPLICATION_UID
-                    || targetPkgSetting.getAppId() < Process.FIRST_APPLICATION_UID
-                    || callingAppId == targetPkgSetting.getAppId()) {
+            final int callingAppId = UserHandle.getAppId(callingUid);
+            final int targetAppId = targetPkgSetting.getAppId();
+            if (callingAppId < Process.FIRST_APPLICATION_UID || callingAppId == targetAppId) {
                 return false;
-            } else if (Process.isSdkSandboxUid(callingAppId)) {
-                final int targetAppId = targetPkgSetting.getAppId();
+            }
+
+            // Check if target package should be hidden from this caller
+            final Computer computer = (Computer) snapshot;
+            final int hiddenTargetUid = UserHandle.getUid(userId, targetAppId);
+            final ContentResolver hiddenResolver =
+                    targetAppId < Process.FIRST_APPLICATION_UID ? null : mContentResolver;
+            if (shouldHideFromUid(computer, callingUid, targetPkgSetting.getPackageName(),
+                    hiddenResolver)
+                    && !isImplicitlyQueryable(callingUid, hiddenTargetUid)
+                    && !isRetainedImplicitlyQueryable(callingUid, hiddenTargetUid)) {
+                if (DEBUG_LOGGING || mFeatureConfig.isLoggingEnabled(callingAppId)) {
+                    log(callingSetting, targetPkgSetting, "HIDDEN_APP");
+                }
+                return !DEBUG_ALLOW_ALL;
+            }
+
+            if (targetAppId < Process.FIRST_APPLICATION_UID) {
+                return false;
+            }
+            if (Process.isSdkSandboxUid(callingAppId)) {
                 final int targetUid = UserHandle.getUid(userId, targetAppId);
                 // we only allow sdk sandbox processes access to forcequeryable packages or
                 // if the target app is the sandbox's client app
-                return !isForceQueryable(targetPkgSetting.getAppId())
+                return !isForceQueryable(targetAppId)
                         && !isImplicitlyQueryable(callingUid, targetUid)
                         && !isQueryableBySdkSandbox(callingUid, targetUid);
             } else if (Process.isPrivateComputeCoreUid(callingAppId)) {
@@ -460,25 +579,13 @@ public abstract class AppsFilterBase implements AppsFilterSnapshot {
                 callingUid = UserHandle.getUid(userId, packageSetting.getAppId());
             }
 
-            // Check if target package should be hidden from this caller
-            if (mContentResolver != null
-                    && shouldHideFromUid((Computer) snapshot, callingUid,
-                            targetPkgSetting.getPackageName(), mContentResolver)) {
-                if (DEBUG_LOGGING || mFeatureConfig.isLoggingEnabled(callingAppId)) {
-                    log(callingSetting, targetPkgSetting, "HIDDEN_APP");
-                }
-                return !DEBUG_ALLOW_ALL;
-            }
-
             // use cache
             if (mCacheReady && mCacheEnabled) {
-                if (!shouldFilterApplicationUsingCache(callingUid,
-                        targetPkgSetting.getAppId(),
-                        userId)) {
+                if (!shouldFilterApplicationUsingCache(callingUid, targetAppId, userId)) {
                     return false;
                 }
             } else {
-                if (!shouldFilterApplicationInternal((Computer) snapshot,
+                if (!shouldFilterApplicationInternal(computer,
                         callingUid, callingSetting, targetPkgSetting, userId)) {
                     return false;
                 }
