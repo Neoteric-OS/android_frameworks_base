@@ -956,11 +956,14 @@ public class LightsService extends SystemService {
     private static final int DEFAULT_MATRIX_BRIGHTNESS = 4095;
     private static final int MAX_MATRIX_BRIGHTNESS = 4096;
     private static final int LIGHT_ID_VIDEO = 105;
+    private static final int LIGHT_ID_CAMERA_FILLIN = 106;
     private static final int LIGHT_ID_TOY_MIRROR = 120;
     private static final int[] EMPTY_FRAME = new int[0];
 
     private static boolean isCameraExemptLightId(int lightId) {
-        return lightId == LIGHT_ID_VIDEO || lightId == LIGHT_ID_TOY_MIRROR;
+        return lightId == LIGHT_ID_VIDEO
+                || lightId == LIGHT_ID_CAMERA_FILLIN
+                || lightId == LIGHT_ID_TOY_MIRROR;
     }
 
     private final Object mLightsExtLock = new Object();
