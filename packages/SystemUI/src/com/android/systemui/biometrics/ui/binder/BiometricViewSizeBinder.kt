@@ -68,6 +68,13 @@ object BiometricViewSizeBinder {
         val windowManager = WindowManagerUtils.getWindowManager(view.context)
 
         val panelView = view.requireViewById<View>(R.id.panel)
+        val indicatorView = view.requireViewById<TextView>(R.id.indicator)
+        val defaultIndicatorTopMargin =
+            (indicatorView.layoutParams as? ConstraintLayout.LayoutParams)?.topMargin ?: 0
+        val indicatorMinBottomMargin =
+            view.resources.getDimensionPixelSize(
+                R.dimen.biometric_prompt_indicator_min_bottom_margin
+            )
         val pxToDp =
             TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP,
@@ -395,6 +402,39 @@ object BiometricViewSizeBinder {
                                 iconPosition.bottom,
                                 ConstraintSet.TOP,
                             )
+
+                            // Prevent the indicator text from overlapping the navigation bar /
+                            // gesture pill when the biometric icon (e.g. low optical UDFPS) is
+                            // positioned close to the bottom of the screen.
+                            if (iconPosition.bottom > 0) {
+                                val indicatorHeight =
+                                    maxOf(
+                                        indicatorView.height,
+                                        indicatorView.lineHeight +
+                                            indicatorView.paddingTop +
+                                            indicatorView.paddingBottom,
+                                    )
+                                val minClearance = bottomInset + indicatorMinBottomMargin
+                                val defaultIndicatorBottom =
+                                    iconPosition.bottom -
+                                        defaultIndicatorTopMargin -
+                                        indicatorHeight
+                                if (defaultIndicatorBottom < minClearance) {
+                                    nextConstraintSet.clear(R.id.indicator, ConstraintSet.BOTTOM)
+                                    nextConstraintSet.connect(
+                                        R.id.indicator,
+                                        ConstraintSet.BOTTOM,
+                                        R.id.bottomGuideline,
+                                        ConstraintSet.TOP,
+                                    )
+                                    nextConstraintSet.setMargin(
+                                        R.id.indicator,
+                                        ConstraintSet.TOP,
+                                        0,
+                                    )
+                                    nextConstraintSet.setVerticalBias(R.id.indicator, 0.5f)
+                                }
+                            }
                         }
                     }
 
