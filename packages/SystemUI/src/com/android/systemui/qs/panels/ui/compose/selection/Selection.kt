@@ -80,7 +80,6 @@ import com.android.systemui.common.ui.compose.gestures.dragSpy
 import com.android.systemui.compose.modifiers.sysuiResTag
 import com.android.systemui.qs.flags.QsEditModeFocusFixes
 import com.android.systemui.qs.flags.QsEditModeHoverFixes
-import com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults.InactiveTileCornerRadius
 import com.android.systemui.qs.panels.ui.compose.selection.SelectionDefaults.BADGE_ANGLE_RAD
 import com.android.systemui.qs.panels.ui.compose.selection.SelectionDefaults.BadgeIconSize
 import com.android.systemui.qs.panels.ui.compose.selection.SelectionDefaults.BadgeSize
@@ -138,7 +137,6 @@ fun InteractiveTileContainer(
         modifier.resizable(tileState == Selected, resizingState).selectionBorder(
             selectionColor = MaterialTheme.colorScheme.primary,
             selectionBorderWidth = SelectedBorderWidth,
-            cornerRadius = InactiveTileCornerRadius,
         ) {
             selectionBorderAlpha
         }
@@ -216,7 +214,6 @@ fun InteractiveTileContainer(
 private fun Modifier.selectionBorder(
     selectionColor: Color,
     selectionBorderWidth: Dp,
-    cornerRadius: Dp,
     selectionAlpha: () -> Float = { 0f },
 ): Modifier {
     return drawWithContent {
@@ -224,11 +221,14 @@ private fun Modifier.selectionBorder(
 
         // Draw the border on the inside of the tile
         val borderWidth = selectionBorderWidth.toPx()
+        val innerWidth = size.width - borderWidth
+        val innerHeight = size.height - borderWidth
+        val radius = min(innerWidth, innerHeight) / 2f
         drawRoundRect(
             SolidColor(selectionColor),
-            cornerRadius = CornerRadius(cornerRadius.toPx()),
+            cornerRadius = CornerRadius(radius),
             topLeft = Offset(borderWidth / 2, borderWidth / 2),
-            size = Size(size.width - borderWidth, size.height - borderWidth),
+            size = Size(innerWidth, innerHeight),
             style = Stroke(borderWidth),
             alpha = selectionAlpha(),
         )

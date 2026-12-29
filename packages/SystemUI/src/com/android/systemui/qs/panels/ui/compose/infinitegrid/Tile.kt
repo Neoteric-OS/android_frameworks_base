@@ -30,8 +30,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Arrangement.spacedBy
 import androidx.compose.foundation.layout.Box
@@ -39,10 +39,12 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -56,9 +58,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -70,7 +75,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.util.trace
 import com.android.app.tracing.coroutines.launchTraced as launch
 import com.android.compose.animation.Expandable
-import com.android.compose.animation.bounceable
 import com.android.compose.animation.rememberExpandableController
 import com.android.compose.animation.scene.ContentScope
 import com.android.compose.interaction.rememberCancellablePressInteractionSource
@@ -89,8 +93,6 @@ import com.android.systemui.lifecycle.rememberViewModel
 import com.android.systemui.qs.flags.QsDetailedView
 import com.android.systemui.qs.panels.ui.compose.BounceableInfo
 import com.android.systemui.qs.panels.ui.compose.Tooltip
-import com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults.ActiveIconCornerRadius
-import com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults.ActiveTileCornerRadius
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults.InactiveIconCornerRadius
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults.InactiveTileCornerRadius
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults.TileHeight
@@ -109,6 +111,7 @@ import com.android.systemui.qs.ui.composable.QuickSettingsShade
 import com.android.systemui.qs.ui.compose.borderOnFocus
 import com.android.systemui.res.R
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import platform.test.motion.compose.values.MotionTestValueKey
 import platform.test.motion.compose.values.motionTestValues
 
@@ -149,6 +152,8 @@ fun ContentScope.Tile(
     requestToggleTextFeedback: (TileSpec) -> Unit = {},
     detailsViewModel: DetailsViewModel?,
     enableRevealEffect: Boolean = false,
+    largeTilesSpan: Int = 2,
+    columnSpacing: Dp = Dp.Unspecified,
 ) {
     trace(tile.traceName) {
         val currentBounceableInfo by rememberUpdatedState(bounceableInfo)
@@ -176,14 +181,53 @@ fun ContentScope.Tile(
                 tileHapticsViewModelFactory.create(tile)
             }
 
-        // TODO(b/361789146): Draw the shapes instead of clipping
-        val tileShape by TileDefaults.animateTileShapeAsState(uiState)
-        val animatedColor by animateColorAsState(colors.background, label = "QSTileBackgroundColor")
+        // Always keep tiles fully circular (small) / pill-shaped (large) across states and DPIs
+        val tileShape = CircleShape
+        val animatedColorState =
+            animateColorAsState(colors.background, label = "QSTileBackgroundColor")
+        val animatedColorProvider = remember(animatedColorState) { { animatedColorState.value } }
         val isDualTarget = uiState.handlesToggleClick
         val interactionSource = rememberCancellablePressInteractionSource()
         // Bounce the tile's container if it is toggleable and is not a large
         // dual target tile. These don't toggle on main click.
         val bounceContainer = uiState.isToggleable && (iconOnly || !isDualTarget)
+        LaunchedEffect(interactionSource, bounceContainer, isClickable) {
+            if (!bounceContainer || !isClickable) {
+                currentBounceableInfo.bounceable.resetContainerBounce()
+                return@LaunchedEffect
+            }
+            var activePressCount = 0
+            var bounceJob: Job? = null
+            interactionSource.interactions.collect { interaction ->
+                when (interaction) {
+                    is PressInteraction.Press -> {
+                        activePressCount++
+                        bounceJob?.cancel()
+                        bounceJob = launch {
+                            currentBounceableInfo.bounceable.animateContainerPress(true)
+                        }
+                    }
+                    is PressInteraction.Release -> {
+                        activePressCount = (activePressCount - 1).coerceAtLeast(0)
+                        if (activePressCount == 0) {
+                            bounceJob?.cancel()
+                            bounceJob = launch {
+                                currentBounceableInfo.bounceable.animateContainerPress(false)
+                            }
+                        }
+                    }
+                    is PressInteraction.Cancel -> {
+                        activePressCount = (activePressCount - 1).coerceAtLeast(0)
+                        if (activePressCount == 0) {
+                            bounceJob?.cancel()
+                            bounceJob = launch {
+                                currentBounceableInfo.bounceable.resetContainerBounce()
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         val surfaceRevealModifier: Modifier
         val contentRevealModifier: Modifier
@@ -224,7 +268,7 @@ fun ContentScope.Tile(
         ) { modifier ->
             TileExpandable(
                 expandable = expandable,
-                color = { animatedColor },
+                color = animatedColorProvider,
                 shape = tileShape,
                 squishiness = squishiness,
                 hapticsViewModel = hapticsViewModel,
@@ -237,14 +281,13 @@ fun ContentScope.Tile(
                         )
                         .sysuiResTag("tile_expandable")
                         .fillMaxWidth()
-                        .bounceable(
-                            currentBounceableInfo.bounceable,
-                            currentBounceableInfo.previousTile,
-                            currentBounceableInfo.nextTile,
-                            orientation = Orientation.Horizontal,
-                            bounceEnd = currentBounceableInfo.bounceEnd,
-                            interactionSource = interactionSource.takeIf { bounceContainer },
-                        ),
+                        .thenIf(bounceContainer) {
+                            Modifier.graphicsLayer {
+                                val scale = currentBounceableInfo.bounceable.containerBounceScale
+                                scaleX = scale
+                                scaleY = scale
+                            }
+                        },
             ) { expandable ->
                 // Use main click on long press for small, available dual target tiles.
                 // Open settings otherwise.
@@ -312,6 +355,8 @@ fun ContentScope.Tile(
                     accessibilityUiState = uiState.accessibilityUiState,
                     iconOnly = iconOnly,
                     isDualTarget = isDualTarget,
+                    largeTilesSpan = largeTilesSpan,
+                    columnSpacing = columnSpacing,
                     modifier = contentRevealModifier,
                 ) {
                     val iconProvider: Context.() -> Icon = { getTileIcon(icon = icon) }
@@ -325,7 +370,6 @@ fun ContentScope.Tile(
                                 },
                         )
                     } else {
-                        val iconShape by TileDefaults.animateIconShapeAsState(uiState)
                         val secondaryClick: (() -> Unit)? =
                             {
                                     hapticsViewModel.setTileInteractionState(
@@ -340,17 +384,14 @@ fun ContentScope.Tile(
                             iconProvider = iconProvider,
                             sideDrawable = uiState.sideDrawable,
                             colors = colors,
-                            iconShape = iconShape,
+                            iconShape = CircleShape,
                             toggleClick = secondaryClick,
                             onLongClick = longClick,
                             accessibilityUiState = uiState.accessibilityUiState,
                             squishiness = squishiness,
                             isVisible = isVisible,
                             textScale = { currentBounceableInfo.bounceable.textBounceScale },
-                            modifier =
-                                Modifier.largeTilePadding(
-                                    isDualTarget = uiState.handlesSettingsClick
-                                ),
+                            modifier = Modifier.largeTilePadding(isDualTarget = isDualTarget),
                         )
                     }
                 }
@@ -392,13 +433,27 @@ fun TileContainer(
     isDualTarget: Boolean,
     interactionSource: MutableInteractionSource?,
     modifier: Modifier = Modifier,
+    largeTilesSpan: Int = 2,
+    columnSpacing: Dp = Dp.Unspecified,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val resolvedColumnSpacing =
+        if (columnSpacing != Dp.Unspecified) {
+            columnSpacing
+        } else {
+            dimensionResource(R.dimen.qs_tile_margin_horizontal)
+        }
+    val fallbackHeight = TileHeight
     Box(
         modifier =
             modifier
-                .height(TileHeight)
                 .fillMaxWidth()
+                .circularTileHeight(
+                    iconOnly = iconOnly,
+                    columnSpacing = resolvedColumnSpacing,
+                    largeTilesSpan = largeTilesSpan,
+                    fallbackHeight = fallbackHeight,
+                )
                 .tileCombinedClickable(
                     onClick = onClick ?: {},
                     onLongClick = onLongClick,
@@ -412,6 +467,27 @@ fun TileContainer(
     )
 }
 
+private fun Modifier.circularTileHeight(
+    iconOnly: Boolean,
+    columnSpacing: Dp,
+    largeTilesSpan: Int,
+    fallbackHeight: Dp,
+): Modifier = layout { measurable, constraints ->
+    val tileHeight =
+        if (!constraints.hasBoundedWidth) {
+            fallbackHeight.roundToPx()
+        } else if (iconOnly || largeTilesSpan <= 1) {
+            constraints.maxWidth
+        } else {
+            val spacingPx = columnSpacing.roundToPx()
+            ((constraints.maxWidth - (largeTilesSpan - 1) * spacingPx) / largeTilesSpan)
+                .coerceAtLeast(1)
+        }
+    val height = tileHeight.coerceIn(constraints.minHeight, constraints.maxHeight)
+    val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+    layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+}
+
 @Composable
 fun SmallStaticTile(
     uiState: TileUiState,
@@ -423,7 +499,7 @@ fun SmallStaticTile(
 
     Box(
         modifier
-            .clip(TileDefaults.animateTileShapeAsState(uiState).value)
+            .clip(CircleShape)
             .background(colors.background)
             .size(TileHeight)
             .clickable(onClick = onClick)
@@ -447,11 +523,11 @@ fun LargeStaticTile(
 
     Box(
         modifier
-            .clip(TileDefaults.animateTileShapeAsState(uiState).value)
+            .clip(CircleShape)
             .background(colors.background)
             .height(TileHeight)
             .clickable(onClick = onClick)
-            .largeTilePadding()
+            .largeTilePadding(isDualTarget = uiState.handlesToggleClick)
     ) {
         LargeTileContent(
             label = uiState.label,
@@ -615,22 +691,10 @@ private object TileDefaults {
     }
 
     @Composable
-    fun iconRadius(uiState: TileUiState): Dp {
-        return when (uiState.visualState) {
-            STATE_ACTIVE -> ActiveIconCornerRadius
-            STATE_INACTIVE -> InactiveIconCornerRadius
-            else -> InactiveIconCornerRadius
-        }
-    }
+    fun iconRadius(uiState: TileUiState): Dp = InactiveIconCornerRadius
 
     @Composable
-    fun tileRadius(uiState: TileUiState): Dp {
-        return when (uiState.visualState) {
-            STATE_ACTIVE -> ActiveTileCornerRadius
-            STATE_INACTIVE -> InactiveTileCornerRadius
-            else -> InactiveTileCornerRadius
-        }
-    }
+    fun tileRadius(uiState: TileUiState): Dp = InactiveTileCornerRadius
 
     @Composable
     fun animateIconShapeAsState(uiState: TileUiState): State<RoundedCornerShape> {

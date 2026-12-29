@@ -20,17 +20,25 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.dimensionResource
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastMap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.compose.animation.scene.ContentScope
 import com.android.systemui.compose.modifiers.sysuiResTag
 import com.android.systemui.grid.ui.compose.VerticalSpannedGrid
 import com.android.systemui.qs.composefragment.ui.GridAnchor
+import com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.Tile
+import com.android.systemui.qs.panels.ui.compose.infinitegrid.calculateAdaptiveTileSpacing
 import com.android.systemui.qs.panels.ui.viewmodel.BounceableTileViewModel
 import com.android.systemui.qs.panels.ui.viewmodel.QuickQuickSettingsViewModel
 import com.android.systemui.qs.shared.ui.QuickSettings.Elements.toElementKey
@@ -54,12 +62,35 @@ fun ContentScope.QuickQuickSettings(
         val bounceables =
             remember(sizedTiles) { List(sizedTiles.size) { BounceableTileViewModel() } }
         val spans by remember(sizedTiles) { derivedStateOf { sizedTiles.fastMap { it.width } } }
+        val density = LocalDensity.current
+        val configuration = LocalConfiguration.current
+        val horizontalMargin = dimensionResource(R.dimen.qs_horizontal_margin)
+        val preferredColumnSpacing = dimensionResource(R.dimen.qs_tile_margin_horizontal)
+        val preferredRowSpacing = dimensionResource(R.dimen.qs_tile_margin_vertical)
+        val minTileSize = CommonTileDefaults.TileHeight
+        var gridWidthPx by remember { mutableIntStateOf(0) }
+        val containerWidth =
+            if (gridWidthPx > 0) {
+                with(density) { gridWidthPx.toDp() }
+            } else {
+                (configuration.screenWidthDp.dp - horizontalMargin * 2).coerceAtLeast(0.dp)
+            }
+        val columnSpacing =
+            calculateAdaptiveTileSpacing(
+                containerWidth = containerWidth,
+                columns = columns,
+                preferredSpacing = preferredColumnSpacing,
+                minSpacing = CommonTileDefaults.MinTileSpacing,
+                minTileSize = minTileSize,
+            )
+        val rowSpacing = columnSpacing.coerceAtMost(preferredRowSpacing)
         VerticalSpannedGrid(
             columns = columns,
-            columnSpacing = dimensionResource(R.dimen.qs_tile_margin_horizontal),
-            rowSpacing = dimensionResource(R.dimen.qs_tile_margin_vertical),
+            columnSpacing = columnSpacing,
+            rowSpacing = rowSpacing,
             spans = spans,
-            modifier = Modifier.sysuiResTag("qqs_tile_layout"),
+            modifier =
+                Modifier.sysuiResTag("qqs_tile_layout").onSizeChanged { gridWidthPx = it.width },
             keys = { sizedTiles[it].tile.spec },
         ) { spanIndex, column, isFirstInColumn, isLastInColumn ->
             val it = sizedTiles[spanIndex]
@@ -82,6 +113,8 @@ fun ContentScope.QuickQuickSettings(
                     // There should be no QuickQuickSettings when the details view is enabled.
                     detailsViewModel = null,
                     isVisible = listening,
+                    largeTilesSpan = it.width,
+                    columnSpacing = columnSpacing,
                 )
             }
         }

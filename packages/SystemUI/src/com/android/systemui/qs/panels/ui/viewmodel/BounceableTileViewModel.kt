@@ -19,7 +19,10 @@ package com.android.systemui.qs.panels.ui.viewmodel
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.unit.dp
 import com.android.compose.animation.Bounceable
 import com.android.compose.animation.BounceableImpl
@@ -27,14 +30,59 @@ import com.android.compose.animation.BounceableImpl
 class BounceableTileViewModel(
     private val containerBounceable: BounceableImpl = BounceableImpl(BounceSize)
 ) : Bounceable by containerBounceable {
-    private val animatableIconBounceScale = Animatable(1f)
-    private val animatableTextBounceScale = Animatable(1f)
+    private val animatableContainerBounceScale = Animatable(SCALE_BOUNCE_AT_REST)
+    private val animatableIconBounceScale = Animatable(SCALE_BOUNCE_AT_REST)
+    private val animatableTextBounceScale = Animatable(SCALE_BOUNCE_AT_REST)
+
+    val containerBounceScale: Float
+        get() = animatableContainerBounceScale.value
 
     val iconBounceScale: Float
         get() = animatableIconBounceScale.value
 
     val textBounceScale: Float
         get() = animatableTextBounceScale.value
+
+    suspend fun animateContainerPress(pressed: Boolean) {
+        if (pressed) {
+            animatableContainerBounceScale.animateTo(
+                CONTAINER_PRESS_SCALE,
+                animationSpec =
+                    spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium,
+                    ),
+            )
+        } else {
+            if (animatableContainerBounceScale.value > CONTAINER_QUICK_TAP_THRESHOLD) {
+                animatableContainerBounceScale.animateTo(
+                    CONTAINER_PRESS_SCALE,
+                    animationSpec = tween(durationMillis = CONTAINER_QUICK_TAP_DIP_MILLIS),
+                )
+            }
+            animatableContainerBounceScale.animateTo(
+                SCALE_BOUNCE_AT_REST,
+                animationSpec =
+                    spring(
+                        dampingRatio = CONTAINER_BOUNCE_DAMPING,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+            )
+        }
+    }
+
+    suspend fun resetContainerBounce() {
+        if (animatableContainerBounceScale.value != SCALE_BOUNCE_AT_REST) {
+            animatableContainerBounceScale.animateTo(
+                SCALE_BOUNCE_AT_REST,
+                animationSpec =
+                    spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium,
+                    ),
+            )
+        }
+    }
 
     suspend fun animateContentBounce(iconOnly: Boolean) {
         if (iconOnly) {
@@ -72,6 +120,10 @@ class BounceableTileViewModel(
         val BounceSize = 8.dp
         val BounceStartEasing = CubicBezierEasing(.05f, 0f, 0f, 1f)
         val BounceEndEasing = CubicBezierEasing(1f, 0f, .95f, 1f)
+        const val CONTAINER_PRESS_SCALE = 0.94f
+        const val CONTAINER_QUICK_TAP_THRESHOLD = 0.97f
+        const val CONTAINER_QUICK_TAP_DIP_MILLIS = 60
+        const val CONTAINER_BOUNCE_DAMPING = 0.45f
         const val ICON_BOUNCE_SCALE = 1.1f
         const val TEXT_BOUNCE_SCALE = 1.06f
         const val SCALE_BOUNCE_AT_REST = 1f

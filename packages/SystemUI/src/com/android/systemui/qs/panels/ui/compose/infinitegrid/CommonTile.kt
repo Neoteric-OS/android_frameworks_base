@@ -23,12 +23,17 @@ import android.graphics.drawable.Drawable
 import android.text.TextUtils
 import androidx.annotation.VisibleForTesting
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable as ComposeAnimatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.graphics.res.animatedVectorResource
 import androidx.compose.animation.graphics.res.rememberAnimatedVectorPainter
 import androidx.compose.animation.graphics.vector.AnimatedImageVector
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +44,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -74,6 +80,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.dimensionResource
@@ -86,6 +93,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -109,6 +117,8 @@ import com.android.systemui.qs.panels.ui.viewmodel.AccessibilityUiState
 import com.android.systemui.qs.ui.compose.borderOnFocus
 import com.android.systemui.res.R
 import kotlin.math.abs
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import platform.test.motion.compose.values.MotionTestValueKey
 import platform.test.motion.compose.values.motionTestValues
 
@@ -128,13 +138,78 @@ fun LargeTileContent(
     modifier: Modifier = Modifier,
     isVisible: () -> Boolean = { true },
     accessibilityUiState: AccessibilityUiState? = null,
-    iconShape: RoundedCornerShape = RoundedCornerShape(CommonTileDefaults.InactiveIconCornerRadius),
+    iconShape: RoundedCornerShape = CircleShape,
     textScale: () -> Float = { 1f },
     toggleClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
     val isDualTarget = toggleClick != null
     val toggleInteractionSource = rememberCancellablePressInteractionSource()
+    val toggleBounceScale = remember { ComposeAnimatable(1f) }
+    LaunchedEffect(toggleInteractionSource, isDualTarget) {
+        if (!isDualTarget) {
+            toggleBounceScale.snapTo(1f)
+            return@LaunchedEffect
+        }
+        var activePressCount = 0
+        var bounceJob: Job? = null
+        toggleInteractionSource.interactions.collect { interaction ->
+            when (interaction) {
+                is PressInteraction.Press -> {
+                    activePressCount++
+                    bounceJob?.cancel()
+                    bounceJob = launch {
+                        toggleBounceScale.animateTo(
+                            0.92f,
+                            animationSpec =
+                                spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMedium,
+                                ),
+                        )
+                    }
+                }
+                is PressInteraction.Release -> {
+                    activePressCount = (activePressCount - 1).coerceAtLeast(0)
+                    if (activePressCount == 0) {
+                        bounceJob?.cancel()
+                        bounceJob = launch {
+                            if (toggleBounceScale.value > 0.96f) {
+                                toggleBounceScale.animateTo(
+                                    0.92f,
+                                    animationSpec = tween(durationMillis = 60),
+                                )
+                            }
+                            toggleBounceScale.animateTo(
+                                1f,
+                                animationSpec =
+                                    spring(
+                                        dampingRatio = 0.45f,
+                                        stiffness = Spring.StiffnessMediumLow,
+                                    ),
+                            )
+                        }
+                    }
+                }
+                is PressInteraction.Cancel -> {
+                    activePressCount = (activePressCount - 1).coerceAtLeast(0)
+                    if (activePressCount == 0) {
+                        bounceJob?.cancel()
+                        bounceJob = launch {
+                            toggleBounceScale.animateTo(
+                                1f,
+                                animationSpec =
+                                    spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMedium,
+                                    ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
     val toggleLongClick =
         onLongClick?.let { onLongClick ->
             {
@@ -155,34 +230,42 @@ fun LargeTileContent(
         val animatedBackgroundColor by
             animateColorAsState(colors.iconBackground, label = "QSTileDualTargetBackgroundColor")
         val focusBorderColor = MaterialTheme.colorScheme.secondary
+        val startPadding = CommonTileDefaults.StartPadding
+        val iconSize = CommonTileDefaults.LargeTileIconSize
         Box(
             modifier =
-                Modifier.size(CommonTileDefaults.ToggleTargetSize).thenIf(isDualTarget) {
-                    Modifier.borderOnFocus(color = focusBorderColor, iconShape.topEnd)
-                        .clip(iconShape)
-                        .drawBehind { drawRect(animatedBackgroundColor) }
-                        // apply the squish effect after the bg is drawn
-                        .verticalSquish(squishiness)
-                        .combinedClickable(
-                            onClick = toggleClick!!,
-                            onLongClick = toggleLongClick,
-                            onLongClickLabel = longPressLabel,
-                            hapticFeedbackEnabled = false, // Haptics handled separately
-                            interactionSource = toggleInteractionSource,
-                        )
-                        .thenIf(accessibilityUiState != null) {
-                            Modifier.semantics {
-                                    accessibilityUiState as AccessibilityUiState
-                                    contentDescription = accessibilityUiState.contentDescription
-                                    stateDescription = accessibilityUiState.stateDescription
-                                    accessibilityUiState.toggleableState?.let {
-                                        toggleableState = it
+                Modifier.equidistantToggleSize(startPadding = startPadding, minSize = iconSize)
+                    .thenIf(isDualTarget) {
+                        Modifier.graphicsLayer {
+                                val scale = toggleBounceScale.value
+                                scaleX = scale
+                                scaleY = scale
+                            }
+                            .borderOnFocus(color = focusBorderColor, iconShape.topEnd)
+                            .clip(iconShape)
+                            .drawBehind { drawRect(animatedBackgroundColor) }
+                            // apply the squish effect after the bg is drawn
+                            .verticalSquish(squishiness)
+                            .combinedClickable(
+                                onClick = toggleClick!!,
+                                onLongClick = toggleLongClick,
+                                onLongClickLabel = longPressLabel,
+                                hapticFeedbackEnabled = false, // Haptics handled separately
+                                interactionSource = toggleInteractionSource,
+                            )
+                            .thenIf(accessibilityUiState != null) {
+                                Modifier.semantics {
+                                        accessibilityUiState as AccessibilityUiState
+                                        contentDescription = accessibilityUiState.contentDescription
+                                        stateDescription = accessibilityUiState.stateDescription
+                                        accessibilityUiState.toggleableState?.let {
+                                            toggleableState = it
+                                        }
+                                        role = Role.Switch
                                     }
-                                    role = Role.Switch
-                                }
-                                .sysuiResTag(TEST_TAG_TOGGLE)
-                        }
-                }
+                                    .sysuiResTag(TEST_TAG_TOGGLE)
+                            }
+                    }
         ) {
             SmallTileContent(
                 iconProvider = iconProvider,
@@ -406,8 +489,43 @@ fun Modifier.tileTestTag(iconOnly: Boolean): Modifier {
 fun Modifier.largeTilePadding(isDualTarget: Boolean = false): Modifier {
     return padding(
         start = CommonTileDefaults.StartPadding,
-        end = if (isDualTarget) CommonTileDefaults.DualTargetEndPadding else TileEndPadding,
+        end = TileEndPadding,
     )
+}
+
+internal fun Modifier.equidistantToggleSize(startPadding: Dp, minSize: Dp): Modifier =
+    layout { measurable, constraints ->
+        val sizePx =
+            if (constraints.hasBoundedHeight) {
+                (constraints.maxHeight - startPadding.roundToPx() * 2)
+                    .coerceAtLeast(minSize.roundToPx())
+                    .coerceAtMost(constraints.maxWidth)
+                    .coerceAtLeast(0)
+            } else {
+                minSize.roundToPx().coerceAtMost(constraints.maxWidth).coerceAtLeast(0)
+            }
+        val placeable = measurable.measure(Constraints.fixed(sizePx, sizePx))
+        layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+    }
+
+/**
+ * Keeps [preferredSpacing] fixed whenever circular tiles stay at least [minTileSize]. As display
+ * size grows (lower sw dp) and tiles would dip below [minTileSize], smoothly compresses spacing
+ * down toward [minSpacing] (8dp) while keeping tiles circular.
+ */
+internal fun calculateAdaptiveTileSpacing(
+    containerWidth: Dp,
+    columns: Int,
+    preferredSpacing: Dp,
+    minSpacing: Dp,
+    minTileSize: Dp,
+): Dp {
+    if (columns <= 1 || containerWidth <= 0.dp) return preferredSpacing
+    val minBound = minSpacing.coerceAtMost(preferredSpacing)
+    val tileAtPreferred = (containerWidth - preferredSpacing * (columns - 1)) / columns
+    if (tileAtPreferred >= minTileSize) return preferredSpacing
+    return ((containerWidth - minTileSize * columns) / (columns - 1))
+        .coerceIn(minBound, preferredSpacing)
 }
 
 fun Modifier.bounceScale(
@@ -504,15 +622,14 @@ object CommonTileDefaults {
         @ReadOnlyComposable
         get() = dimensionResource(id = R.dimen.common_tile_default_toggle_target_size)
 
-	val TileArrangementPadding: Dp
-		@Composable
-		@ReadOnlyComposable
-		get() = StartPadding
+    val TileArrangementPadding = 8.dp
+    val EditTileGridItemPadding = 8.dp
+    val MinTileSpacing = 8.dp
 
     val SideIconWidth = 32.dp
     val SideIconHeight = 20.dp
     val ChevronSize = 14.dp
-    val TileEndPadding = 12.dp
+    val TileEndPadding = 16.dp
     val TileLabelBlurWidth = 32.dp
     const val TILE_MARQUEE_ITERATIONS = 1
     const val TILE_INITIAL_DELAY_MILLIS = 2000

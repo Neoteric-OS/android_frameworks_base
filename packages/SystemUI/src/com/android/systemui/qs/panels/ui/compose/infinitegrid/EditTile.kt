@@ -78,7 +78,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.InlineTextContent
@@ -103,6 +103,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -128,9 +129,9 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.dimensionResource
@@ -174,10 +175,9 @@ import com.android.systemui.qs.panels.ui.compose.EditTileListState.Companion.INV
 import com.android.systemui.qs.panels.ui.compose.dragAndDropRemoveZone
 import com.android.systemui.qs.panels.ui.compose.dragAndDropTileList
 import com.android.systemui.qs.panels.ui.compose.dragAndDropTileSource
-import com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults.InactiveTileCornerRadius
+import com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults.EditTileGridItemPadding
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults.TileArrangementPadding
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults.TileHeight
-import com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults.ToggleTargetSize
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTileDefaults.AUTO_SCROLL_DISTANCE
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTileDefaults.AUTO_SCROLL_SPEED
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTileDefaults.AUTO_SELECT_DEBOUNCE_MILLIS
@@ -605,9 +605,26 @@ private fun CurrentTilesGrid(
 ) {
     val currentListState by rememberUpdatedState(listState)
     val totalRows = listState.tiles.lastOrNull()?.row ?: 0
+    val density = LocalDensity.current
+    var gridWidthPx by remember { mutableIntStateOf(0) }
+    val columnSpacing = EditTileGridItemPadding
+    val rowSpacing = EditTileGridItemPadding
+    val fallbackTileHeight = TileHeight
+    val tileHeight =
+        remember(gridWidthPx, density, listState.columns, columnSpacing, fallbackTileHeight) {
+            if (gridWidthPx > 0) {
+                with(density) {
+                    val totalSpacing =
+                        CurrentTilesGridPadding * 2 + columnSpacing * (listState.columns - 1)
+                    ((gridWidthPx.toDp() - totalSpacing) / listState.columns).coerceAtLeast(1.dp)
+                }
+            } else {
+                fallbackTileHeight
+            }
+        }
     val totalHeight by
         animateDpAsState(
-            gridHeight(totalRows + 1, TileHeight, TileArrangementPadding, CurrentTilesGridPadding),
+            gridHeight(totalRows + 1, tileHeight, rowSpacing, CurrentTilesGridPadding),
             label = "QSEditCurrentTilesGridHeight",
         )
     val gridState = rememberLazyGridState()
@@ -618,9 +635,12 @@ private fun CurrentTilesGrid(
     TileLazyGrid(
         state = gridState,
         columns = GridCells.Fixed(listState.columns),
+        columnSpacing = columnSpacing,
+        rowSpacing = rowSpacing,
         contentPadding = PaddingValues(CurrentTilesGridPadding),
         modifier =
             Modifier.fillMaxWidth()
+                .onSizeChanged { gridWidthPx = it.width }
                 .height { totalHeight.roundToPx() }
                 .border(
                     width = 2.dp,
@@ -648,6 +668,8 @@ private fun CurrentTilesGrid(
             selectionState = selectionState,
             gridState = gridState,
             coroutineScope = coroutineScope,
+            columnSpacing = columnSpacing,
+            tileHeight = tileHeight,
             onRemoveTile = { onEditAction(EditAction.RemoveTile(it)) },
         ) { resizingOperation ->
             when (resizingOperation) {
@@ -673,6 +695,8 @@ private fun CurrentTilesGrid(
 private fun TileLazyGrid(
     columns: GridCells,
     modifier: Modifier = Modifier,
+    columnSpacing: Dp = EditTileGridItemPadding,
+    rowSpacing: Dp = EditTileGridItemPadding,
     state: LazyGridState = rememberLazyGridState(),
     contentPadding: PaddingValues = PaddingValues(0.dp),
     content: LazyGridScope.() -> Unit,
@@ -680,8 +704,8 @@ private fun TileLazyGrid(
     LazyVerticalGrid(
         state = state,
         columns = columns,
-        verticalArrangement = spacedBy(TileArrangementPadding),
-        horizontalArrangement = spacedBy(TileArrangementPadding),
+        verticalArrangement = spacedBy(rowSpacing),
+        horizontalArrangement = spacedBy(columnSpacing),
         contentPadding = contentPadding,
         userScrollEnabled = false,
         modifier = modifier,
@@ -764,11 +788,28 @@ private fun AvailableTileGrid(
     val viewModelsMap = remember(tiles) { tiles.associateBy { it.tileSpec } }
 
     // Available tiles
+    val density = LocalDensity.current
+    var gridWidthPx by remember { mutableIntStateOf(0) }
+    val fallbackTileHeight = TileHeight
+    val availableTileHeight =
+        remember(gridWidthPx, density, columns, fallbackTileHeight) {
+            if (gridWidthPx > 0) {
+                with(density) {
+                    val totalSpacing = 32.dp + EditTileGridItemPadding * (columns - 1)
+                    ((gridWidthPx.toDp() - totalSpacing) / columns).coerceAtLeast(1.dp)
+                }
+            } else {
+                fallbackTileHeight
+            }
+        }
     Column(
         verticalArrangement = spacedBy(2.dp),
         horizontalAlignment = Alignment.Start,
         modifier =
-            Modifier.fillMaxWidth().wrapContentHeight().sysuiResTag(AVAILABLE_TILES_GRID_TEST_TAG),
+            Modifier.fillMaxWidth()
+                .wrapContentHeight()
+                .onSizeChanged { gridWidthPx = it.width }
+                .sysuiResTag(AVAILABLE_TILES_GRID_TEST_TAG),
     ) {
         groupedTileSpecs.entries.forEachIndexed { index, (category, tileSpecs) ->
             key(category) {
@@ -802,7 +843,7 @@ private fun AvailableTileGrid(
                     )
                     tileSpecs.chunked(columns).forEach { row ->
                         Row(
-                            horizontalArrangement = spacedBy(TileArrangementPadding),
+                            horizontalArrangement = spacedBy(EditTileGridItemPadding),
                             modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
                         ) {
                             for (tileSpec in row) {
@@ -814,6 +855,7 @@ private fun AvailableTileGrid(
                                         selectionState = selectionState,
                                         canLayoutTile = canLayoutTile,
                                         onAddTile = onAddTile,
+                                        tileHeight = availableTileHeight,
                                         modifier = Modifier.weight(1f).fillMaxHeight(),
                                     )
                                 }
@@ -852,6 +894,8 @@ fun LazyGridScope.EditTiles(
     selectionState: MutableSelectionState,
     gridState: LazyGridState,
     coroutineScope: CoroutineScope,
+    columnSpacing: Dp = EditTileGridItemPadding,
+    tileHeight: Dp = Dp.Unspecified,
     onRemoveTile: (TileSpec) -> Unit,
     onResize: (operation: ResizeOperation) -> Unit,
 ) {
@@ -861,18 +905,21 @@ fun LazyGridScope.EditTiles(
         span = { _, item -> item.span },
         contentType = { _, _ -> TileType },
     ) { index, cell ->
+        val resolvedTileHeight = if (tileHeight != Dp.Unspecified) tileHeight else TileHeight
         when (cell) {
             is TileGridCell ->
                 if (listState.isMoving(cell.tile.tileSpec)) {
                     // If the tile is being moved, replace it with a visible spacer
                     SpacerGridCell(
-                        Modifier.background(
-                            color =
-                                MaterialTheme.colorScheme.secondary.copy(
-                                    alpha = EditModeTileDefaults.PLACEHOLDER_ALPHA
-                                ),
-                            shape = RoundedCornerShape(InactiveTileCornerRadius),
-                        )
+                        tileHeight = resolvedTileHeight,
+                        modifier =
+                            Modifier.background(
+                                color =
+                                    MaterialTheme.colorScheme.secondary.copy(
+                                        alpha = EditModeTileDefaults.PLACEHOLDER_ALPHA
+                                    ),
+                                shape = CircleShape,
+                            ),
                     )
                 } else {
                     TileGridCell(
@@ -885,13 +932,17 @@ fun LazyGridScope.EditTiles(
                         onRemoveTile = onRemoveTile,
                         coroutineScope = coroutineScope,
                         largeTilesSpan = listState.largeTilesSpan,
+                        columnSpacing = columnSpacing,
+                        tileHeight = resolvedTileHeight,
                     )
                 }
             is SpacerGridCell ->
                 SpacerGridCell(
-                    Modifier.pointerInput(Unit) {
-                        detectTapGestures(onTap = { selectionState.onTap(index) })
-                    }
+                    tileHeight = resolvedTileHeight,
+                    modifier =
+                        Modifier.pointerInput(Unit) {
+                            detectTapGestures(onTap = { selectionState.onTap(index) })
+                        },
                 )
         }
     }
@@ -923,8 +974,11 @@ private fun LazyGridItemScope.TileGridCell(
     onRemoveTile: (TileSpec) -> Unit,
     coroutineScope: CoroutineScope,
     largeTilesSpan: Int,
+    columnSpacing: Dp = EditTileGridItemPadding,
+    tileHeight: Dp = Dp.Unspecified,
     modifier: Modifier = Modifier,
 ) {
+    val resolvedTileHeight = if (tileHeight != Dp.Unspecified) tileHeight else TileHeight
     val stateDescription = stringResource(id = R.string.accessibility_qs_edit_position, index + 1)
     val tileState by rememberTileState(cell.tile, selectionState)
     val resizingState = rememberResizingState(cell.tile.tileSpec, cell.isIcon)
@@ -942,7 +996,7 @@ private fun LazyGridItemScope.TileGridCell(
         }
     }
 
-    val tilePadding = with(LocalDensity.current) { TileArrangementPadding.roundToPx() }
+    val tilePadding = with(LocalDensity.current) { columnSpacing.roundToPx() }
     var anchorsData: QSDragAnchorsData? by remember { mutableStateOf(null) }
 
     val scope = rememberCoroutineScope()
@@ -1001,7 +1055,7 @@ private fun LazyGridItemScope.TileGridCell(
         resizingState = resizingState,
         modifier =
             modifier
-                .height(TileHeight)
+                .height(resolvedTileHeight)
                 .fillMaxWidth()
                 .animateItem(placementSpec = placementSpec)
                 .tileTestTag(cell.isIcon),
@@ -1077,11 +1131,10 @@ private fun LazyGridItemScope.TileGridCell(
                 }
                 .borderOnFocus(
                     MaterialTheme.colorScheme.secondary,
-                    CornerSize(InactiveTileCornerRadius),
+                    CircleShape.topEnd,
                 )
                 .thenIf(isSelectable) { draggableModifier }
                 .tileBackground(
-                    cornerRadius = InactiveTileCornerRadius,
                     alpha = { containerAlpha },
                     color = { colors.background },
                 )
@@ -1123,8 +1176,10 @@ private fun AvailableTileGridCell(
     selectionState: MutableSelectionState,
     canLayoutTile: Boolean,
     onAddTile: (TileSpec) -> Unit,
+    tileHeight: Dp = Dp.Unspecified,
     modifier: Modifier = Modifier,
 ) {
+    val resolvedTileHeight = if (tileHeight != Dp.Unspecified) tileHeight else TileHeight
     val stateDescription: String? =
         if (cell.isCurrent) stringResource(R.string.accessibility_qs_edit_tile_already_added)
         else null
@@ -1161,7 +1216,7 @@ private fun AvailableTileGridCell(
                 }
                 .sysuiResTag(AVAILABLE_TILE_TEST_TAG),
     ) {
-        Box(Modifier.fillMaxWidth().height(TileHeight)) {
+        Box(Modifier.fillMaxWidth().height(resolvedTileHeight)) {
             val draggableModifier =
                 if (cell.isCurrent || !canLayoutTile) {
                     Modifier
@@ -1179,9 +1234,9 @@ private fun AvailableTileGridCell(
                     .fillMaxSize()
                     .borderOnFocus(
                         MaterialTheme.colorScheme.secondary,
-                        CornerSize(InactiveTileCornerRadius),
+                        CircleShape.topEnd,
                     )
-                    .tileBackground(cornerRadius = InactiveTileCornerRadius) { colors.background }
+                    .tileBackground { colors.background }
                     .clickable(
                         enabled = !cell.isCurrent,
                         onClick = onClick,
@@ -1266,9 +1321,13 @@ private fun BoxScope.AppIconText(
 }
 
 @Composable
-private fun SpacerGridCell(modifier: Modifier = Modifier) {
+private fun SpacerGridCell(
+    modifier: Modifier = Modifier,
+    tileHeight: Dp = Dp.Unspecified,
+) {
+    val resolvedTileHeight = if (tileHeight != Dp.Unspecified) tileHeight else TileHeight
     // By default, spacers are invisible and exist purely to catch drag movements
-    Box(modifier.height(TileHeight).fillMaxWidth())
+    Box(modifier.height(resolvedTileHeight).fillMaxWidth())
 }
 
 @Composable
@@ -1279,10 +1338,10 @@ fun EditTile(
     colors: TileColors = EditModeTileDefaults.editTileColors(),
 ) {
     val defaultStartPadding = CommonTileDefaults.StartPadding
-    val iconSizeDiff = CommonTileDefaults.SmallTileIconSize - CommonTileDefaults.LargeTileIconSize
-    val toggleTargetSize = ToggleTargetSize
+    val largeIconSize = CommonTileDefaults.LargeTileIconSize
+    val iconSizeDiff = CommonTileDefaults.SmallTileIconSize - largeIconSize
     Row(
-        horizontalArrangement = spacedBy(6.dp),
+        horizontalArrangement = spacedBy(TileArrangementPadding),
         verticalAlignment = Alignment.CenterVertically,
         modifier =
             Modifier.layout { measurable, constraints ->
@@ -1296,13 +1355,18 @@ fun EditTile(
                     val placeable =
                         measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
 
+                    val iconBoxSizePx =
+                        (constraints.maxHeight - defaultStartPadding.roundToPx() * 2)
+                            .coerceAtLeast(largeIconSize.roundToPx())
+                    val tileStartPaddingPx = defaultStartPadding.toPx()
+
                     val startPadding =
                         if (currentProgress == 0f) {
                             // Find the center of the max width when the tile is icon only
                             iconHorizontalCenter(
-                                padding = defaultStartPadding,
+                                paddingPx = tileStartPaddingPx,
                                 containerSize = constraints.maxWidth,
-                                toggleTargetSize = toggleTargetSize,
+                                iconBoxSizePx = iconBoxSizePx,
                             )
                         } else {
                             // Find the center of the minimum width to hold the same position as the
@@ -1310,9 +1374,9 @@ fun EditTile(
                             val basePadding =
                                 min?.let {
                                     iconHorizontalCenter(
-                                        padding = defaultStartPadding,
+                                        paddingPx = tileStartPaddingPx,
                                         containerSize = it.roundToInt(),
-                                        toggleTargetSize = toggleTargetSize,
+                                        iconBoxSizePx = iconBoxSizePx,
                                     )
                                 } ?: 0f
                             // Large tiles, represented with a progress of 1f, have a 0.dp padding
@@ -1323,13 +1387,17 @@ fun EditTile(
                         placeable.placeRelative(startPadding.roundToInt(), 0)
                     }
                 }
-                .largeTilePadding(),
+                .largeTilePadding(isDualTarget = tile.isDualTarget),
     ) {
         // Icon
         Box(
-            Modifier.size(ToggleTargetSize).thenIf(tile.isDualTarget) {
-                Modifier.drawBehind { drawCircle(colors.iconBackground, alpha = progress()) }
-            }
+            Modifier.equidistantToggleSize(
+                    startPadding = defaultStartPadding,
+                    minSize = largeIconSize,
+                )
+                .thenIf(tile.isDualTarget) {
+                    Modifier.drawBehind { drawCircle(colors.iconBackground, alpha = progress()) }
+                }
         ) {
             SmallTileContent(
                 iconProvider = { tile.icon },
@@ -1350,21 +1418,20 @@ fun EditTile(
     }
 }
 
-private fun MeasureScope.iconHorizontalCenter(
-    padding: Dp,
+private fun iconHorizontalCenter(
+    paddingPx: Float,
     containerSize: Int,
-    toggleTargetSize: Dp,
+    iconBoxSizePx: Int,
 ): Float {
-    return (containerSize - toggleTargetSize.roundToPx()) / 2f - padding.toPx()
+    return (containerSize - iconBoxSizePx) / 2f - paddingPx
 }
 
 private fun Modifier.tileBackground(
-    cornerRadius: Dp,
     alpha: () -> Float = { 1f },
     color: () -> Color,
 ): Modifier {
     // Clip tile contents from overflowing past the tile
-    return clip(RoundedCornerShape(cornerRadius)).drawBehind { drawRect(color(), alpha = alpha()) }
+    return clip(CircleShape).drawBehind { drawRect(color(), alpha = alpha()) }
 }
 
 private fun Modifier.keyboardShortcuts(

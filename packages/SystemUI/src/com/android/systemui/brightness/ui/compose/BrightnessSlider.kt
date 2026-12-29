@@ -518,10 +518,10 @@ data class BrightnessSliderDimensions(
     companion object {
         val Default =
             BrightnessSliderDimensions(
-                iconSize = DpSize(27.dp, 27.dp),
-                thumbHeight = 54.dp,
+                iconSize = DpSize(28.dp, 28.dp),
+                thumbHeight = 56.dp,
                 thumbWidth = 4.dp,
-                trackHeight = 54.dp,
+                trackHeight = 56.dp,
                 verticalPadding = 4.dp,
                 backgroundRoundedCorner = 74.8.dp,
                 backgroundFrameWidth = 8.dp,
@@ -531,5 +531,5 @@ data class BrightnessSliderDimensions(
 }
 
 private object InternalDimensions {
-    val SliderTrackRoundedCorner = 37.4.dp // Match Inactive QS tile
+    val SliderTrackRoundedCorner = 32.dp // Match bka brightness slider
 }

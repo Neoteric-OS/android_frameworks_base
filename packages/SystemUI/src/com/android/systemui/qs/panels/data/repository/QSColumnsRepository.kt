@@ -16,6 +16,7 @@
 
 package com.android.systemui.qs.panels.data.repository
 
+import android.content.res.Configuration
 import android.content.res.Resources
 import com.android.systemui.common.ui.data.repository.ConfigurationRepository
 import com.android.systemui.dagger.SysUISingleton
@@ -43,8 +44,28 @@ constructor(
         }
     val columns: Flow<Int> =
         configurationRepository.onConfigurationChange.emitOnStart().mapDirect {
-            resources.getInteger(R.integer.quick_settings_infinite_grid_num_columns)
+            computeColumns()
         }
-    val defaultColumns: Int =
-        resources.getInteger(R.integer.quick_settings_infinite_grid_num_columns)
+    val defaultColumns: Int = computeColumns()
+
+    private fun computeColumns(): Int {
+        val config = resources.configuration
+        val resColumns = resources.getInteger(R.integer.quick_settings_infinite_grid_num_columns)
+        if (config.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+            return resColumns
+        }
+        val widthDp = config.screenWidthDp
+        return when {
+            widthDp in 1 until PORTRAIT_FOUR_COLUMNS_MIN_WIDTH_DP -> 2
+            widthDp >= PORTRAIT_EIGHT_COLUMNS_MIN_WIDTH_DP -> 8
+            widthDp >= PORTRAIT_SIX_COLUMNS_MIN_WIDTH_DP -> 6
+            else -> resColumns
+        }
+    }
+
+    private companion object {
+        const val PORTRAIT_FOUR_COLUMNS_MIN_WIDTH_DP = 320
+        const val PORTRAIT_SIX_COLUMNS_MIN_WIDTH_DP = 520
+        const val PORTRAIT_EIGHT_COLUMNS_MIN_WIDTH_DP = 740
+    }
 }

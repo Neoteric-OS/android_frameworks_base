@@ -313,7 +313,7 @@
     <dimen name="notification_max_heads_up_height">136dp</dimen>
 
     <!-- Padding on the side of notifications for single shade -->
-    <dimen name="notification_side_paddings_single">16dp</dimen>
+    <dimen name="notification_side_paddings_single">23dp</dimen>
 
     <!-- Padding on the side of notifications for split shade -->
     <dimen name="notification_side_paddings_split">16dp</dimen>
@@ -707,8 +707,8 @@
     <dimen name="pull_span_min">25dp</dimen>
 
     <dimen name="qs_corner_radius">28dp</dimen>
-    <dimen name="qs_tile_margin_horizontal">8dp</dimen>
-    <dimen name="qs_tile_margin_vertical">@dimen/qs_tile_margin_horizontal</dimen>
+    <dimen name="qs_tile_margin_horizontal">17dp</dimen>
+    <dimen name="qs_tile_margin_vertical">14dp</dimen>
     <dimen name="qs_brightness_margin_top">8dp</dimen>
     <dimen name="brightness_dialog_expanded_width">364dp</dimen>
     <dimen name="brightness_dialog_margin_end">24dp</dimen>
