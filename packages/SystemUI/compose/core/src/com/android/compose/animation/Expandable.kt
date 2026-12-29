@@ -403,7 +403,9 @@ private fun Modifier.expandable(
 ): Modifier {
     val isAnimating = controller.isAnimating
     val showDialog = controller.isDialogShowing
-    val needsOverlayLayer = isAnimating || (dynamicTargetResolutionEnabled() && showDialog)
+    val hasOverlay = controller.overlay != null
+    val needsOverlayLayer =
+        hasOverlay || isAnimating || (dynamicTargetResolutionEnabled() && showDialog)
     val graphicsLayer = if (needsOverlayLayer) rememberGraphicsLayer() else null
     if (needsOverlayLayer && graphicsLayer != null) {
         FullScreenComposeViewInOverlay(controller.overlay) { view ->
@@ -472,8 +474,7 @@ private data class RegisterTransitionSource(
     }
 
     override fun update(node: TransitionSourceNode) {
-        node.transitionSource = transitionSource
-        node.expandable = expandable
+        node.update(transitionSource, expandable)
     }
 }
 
@@ -485,23 +486,47 @@ private data class RegisterTransitionSource(
  * [UnplacedAwareModifierNode]:
  * - [onPlaced]: Called when the Composable is placed in the layout. It registers the
  *   [transitionSource] with the [expandable] coordinator.
- * - [onUnplaced]: Called when the Composable is removed from the layout. It unregisters the
- *   [transitionSource], critically preventing memory leaks.
+ * - [onUnplaced] / [onDetach]: Called when the Composable is removed from the layout or
+ *   composition. It unregisters the [transitionSource], preventing stale sources and leaks.
  *
  * @param transitionSource The [TransitionSource] instance to register.
  * @param expandable The [Expandable] coordinator to register with.
  */
 private class TransitionSourceNode(
-    var transitionSource: TransitionSource,
-    var expandable: Expandable,
+    private var transitionSource: TransitionSource,
+    private var expandable: Expandable,
 ) : Modifier.Node(), LayoutAwareModifierNode, UnplacedAwareModifierNode {
+    private var isRegistered = false
+
+    fun update(newTransitionSource: TransitionSource, newExpandable: Expandable) {
+        if (transitionSource === newTransitionSource && expandable === newExpandable) return
+        if (isRegistered) {
+            expandable.removeSource(transitionSource)
+        }
+        transitionSource = newTransitionSource
+        expandable = newExpandable
+        if (isRegistered) {
+            expandable.addSource(transitionSource)
+        }
+    }
 
     override fun onPlaced(coordinates: LayoutCoordinates) {
         expandable.addSource(transitionSource)
+        isRegistered = true
     }
 
     override fun onUnplaced() {
-        expandable.removeSource(transitionSource)
+        if (isRegistered) {
+            expandable.removeSource(transitionSource)
+            isRegistered = false
+        }
+    }
+
+    override fun onDetach() {
+        if (isRegistered) {
+            expandable.removeSource(transitionSource)
+            isRegistered = false
+        }
     }
 }
 

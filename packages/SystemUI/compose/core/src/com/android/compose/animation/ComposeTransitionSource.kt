@@ -145,7 +145,8 @@ class ComposeTransitionSource(
         transitionDelegate.disposeController()
     }
 
-    override fun dialogTransitionController(cuj: DialogCuj?): DialogTransitionAnimator.Controller {
+    override fun dialogTransitionController(cuj: DialogCuj?): DialogTransitionAnimator.Controller? {
+        if (!isComposed()) return null
         return transitionDelegate.dialogController(cuj)
     }
 
@@ -155,7 +156,8 @@ class ComposeTransitionSource(
         component: ComponentName?,
         returnCujType: Int?,
         isEphemeral: Boolean,
-    ): ActivityTransitionAnimator.Controller {
+    ): ActivityTransitionAnimator.Controller? {
+        if (!isComposed()) return null
         return transitionDelegate.activityController(
             launchCujType,
             cookie,

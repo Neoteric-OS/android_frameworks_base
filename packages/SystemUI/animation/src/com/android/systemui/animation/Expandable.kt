@@ -70,16 +70,13 @@ class Expandable(
         transitionSources.remove(source)
     }
 
-    private fun requiredTransitionSource(): TransitionSource? {
-        val source = transitionSources.firstOrNull()
-
+    private fun checkTransitionSourceAvailable() {
         // Assuming one 'transitionSource' is always available when dynamic resolution is off
-        if (!TransitionAnimator.dynamicTargetResolutionEnabled() && source == null) {
+        if (!TransitionAnimator.dynamicTargetResolutionEnabled() && transitionSources.isEmpty()) {
             throw IllegalStateException(
                 "No TransitionSource found with dynamicTargetResolution flag disabled"
             )
         }
-        return source
     }
 
     /**
@@ -88,7 +85,10 @@ class Expandable(
      * currently not attached or visible).
      */
     fun dialogTransitionController(cuj: DialogCuj? = null): DialogTransitionAnimator.Controller? {
-        val controller = requiredTransitionSource()?.dialogTransitionController(cuj) ?: return null
+        checkTransitionSourceAvailable()
+        val controller =
+            transitionSources.firstNotNullOfOrNull { it.dialogTransitionController(cuj) }
+                ?: return null
         return object : DialogTransitionAnimator.Controller by controller {
             override val dialogIdentity: Any
                 get() = this@Expandable
@@ -128,14 +128,16 @@ class Expandable(
         returnCujType: Int? = null,
         isEphemeral: Boolean = true,
     ): ActivityTransitionAnimator.Controller? {
-        return requiredTransitionSource()
-            ?.activityTransitionController(
+        checkTransitionSourceAvailable()
+        return transitionSources.firstNotNullOfOrNull {
+            it.activityTransitionController(
                 launchCujType,
                 cookie,
                 component,
                 returnCujType,
                 isEphemeral,
             )
+        }
     }
 
     companion object {
