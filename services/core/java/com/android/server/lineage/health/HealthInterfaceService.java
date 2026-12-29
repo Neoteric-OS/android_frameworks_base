@@ -63,6 +63,7 @@ public class HealthInterfaceService extends SystemService {
         mCCC = new ChargingControlController(mContext, mHandler);
         if (mCCC.isSupported()) {
             mFeatures.add(mCCC);
+            publishLocalService(HealthInterfaceInternal.class, new LocalService());
         }
         mFCC = new FastChargeController(mContext, mHandler);
         if (mFCC.isSupported()) {
@@ -187,4 +188,11 @@ public class HealthInterfaceService extends SystemService {
             }
         }
     };
+
+    private final class LocalService extends HealthInterfaceInternal {
+        @Override
+        public int getActiveChargingLimit() {
+            return mCCC.getActiveChargingLimit();
+        }
+    }
 }

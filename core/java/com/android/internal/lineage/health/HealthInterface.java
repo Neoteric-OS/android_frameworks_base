@@ -45,6 +45,13 @@ public class HealthInterface {
      */
     public static final int MODE_LIMIT = 3;
 
+    /**
+     * Boolean extra placed in {@link android.content.Intent#ACTION_BATTERY_LEVEL_CHANGED} event
+     * bundles when the battery reaches (or is unplugged after reaching) the active charging limit
+     * configured via Lineage Health charging control.
+     */
+    public static final String EXTRA_CHARGING_LIMIT_REACHED = "lineage_charging_limit_reached";
+
     private static final String TAG = "HealthInterface";
     private static IHealthInterface sService;
     private static HealthInterface sInstance;

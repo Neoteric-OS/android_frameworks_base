@@ -69,7 +69,8 @@ public class ChargingControlController extends LineageHealthFeature {
     // Internal state
     private float mBatteryPct;
     private boolean mIsPowerConnected;
-    private boolean mIsControlCancelledOnce;
+    private volatile boolean mIsControlCancelledOnce;
+    private volatile int mActiveChargingLimit = HealthInterfaceInternal.CHARGING_LIMIT_NONE;
 
     // Current selected provider
     private ChargingControlProvider mCurrentProvider;
@@ -120,6 +121,8 @@ public class ChargingControlController extends LineageHealthFeature {
                 Log.wtf(TAG, "No charging control provider is supported");
             }
         }
+
+        updateActiveChargingLimit();
     }
 
     @Override
@@ -134,6 +137,7 @@ public class ChargingControlController extends LineageHealthFeature {
 
     public boolean setEnabled(boolean enabled) {
         putBoolean(Settings.System.CHARGING_CONTROL_ENABLED, enabled);
+        updateActiveChargingLimit();
         return true;
     }
 
@@ -155,6 +159,7 @@ public class ChargingControlController extends LineageHealthFeature {
         }
 
         putInt(Settings.System.CHARGING_CONTROL_MODE, mode);
+        updateActiveChargingLimit();
         return true;
     }
 
@@ -227,7 +232,23 @@ public class ChargingControlController extends LineageHealthFeature {
         }
 
         putInt(Settings.System.CHARGING_CONTROL_LIMIT, limit);
+        updateActiveChargingLimit();
         return true;
+    }
+
+    public int getActiveChargingLimit() {
+        return mActiveChargingLimit;
+    }
+
+    private void updateActiveChargingLimit() {
+        if (!isSupported() || mIsControlCancelledOnce || !isEnabled() || getMode() != MODE_LIMIT) {
+            mActiveChargingLimit = HealthInterfaceInternal.CHARGING_LIMIT_NONE;
+            return;
+        }
+        final int limit = getLimit();
+        mActiveChargingLimit = (limit > 0 && limit < 100)
+                ? limit
+                : HealthInterfaceInternal.CHARGING_LIMIT_NONE;
     }
 
     public boolean reset() {
@@ -241,6 +262,7 @@ public class ChargingControlController extends LineageHealthFeature {
 
         if (battStatus == BatteryManager.BATTERY_STATUS_FULL) {
             mIsControlCancelledOnce = false;
+            updateActiveChargingLimit();
         }
 
         if (mCurrentProvider.requiresBatteryLevelMonitoring()) {
@@ -294,6 +316,7 @@ public class ChargingControlController extends LineageHealthFeature {
 
     protected void resetInternalState() {
         mIsControlCancelledOnce = false;
+        updateActiveChargingLimit();
         mChargingNotification.cancel();
 
         mCurrentProvider.reset();
@@ -301,6 +324,7 @@ public class ChargingControlController extends LineageHealthFeature {
 
     protected void setChargingCancelledOnce() {
         mIsControlCancelledOnce = true;
+        updateActiveChargingLimit();
 
         if (mCurrentProvider.requiresBatteryLevelMonitoring()) {
             IntentFilter disconnectFilter = new IntentFilter(
@@ -533,6 +557,7 @@ public class ChargingControlController extends LineageHealthFeature {
         pw.println("  mIsNotificationPosted: " + mChargingNotification.isPosted());
         pw.println("  mIsDoneNotification: " + mChargingNotification.isDoneNotification());
         pw.println("  mIsControlCancelledOnce: " + mIsControlCancelledOnce);
+        pw.println("  mActiveChargingLimit: " + mActiveChargingLimit);
         pw.println();
         mCurrentProvider.dump(pw);
     }

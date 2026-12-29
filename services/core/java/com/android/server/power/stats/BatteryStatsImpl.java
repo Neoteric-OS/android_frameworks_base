@@ -138,6 +138,7 @@ import com.android.internal.util.XmlUtils;
 import com.android.modules.utils.TypedXmlPullParser;
 import com.android.modules.utils.TypedXmlSerializer;
 import com.android.server.LocalServices;
+import com.android.server.lineage.health.HealthInterfaceInternal;
 import com.android.server.power.optimization.Flags;
 import com.android.server.power.stats.counters.TimeBase;
 import com.android.server.power.stats.counters.TimeBaseObs;
@@ -1603,6 +1604,9 @@ public class BatteryStatsImpl extends BatteryStats {
 
     @VisibleForTesting
     protected final BatteryStatsConfig mBatteryStatsConfig;
+
+    @Nullable
+    private HealthInterfaceInternal mHealthInterfaceInternal;
 
     @GuardedBy("this")
     private AlarmManager mAlarmManager = null;
@@ -13012,7 +13016,23 @@ public class BatteryStatsImpl extends BatteryStats {
         noteCustomEnergyConsumerNamesAsync(
                 mCustomEnergyConsumerPowerStatsCollector.getCustomEnergyConsumerNames());
 
+        if (mHealthInterfaceInternal == null) {
+            mHealthInterfaceInternal = LocalServices.getService(HealthInterfaceInternal.class);
+        }
+
         mSystemReady = true;
+    }
+
+    @VisibleForTesting
+    public void setHealthInterfaceInternal(
+            @Nullable HealthInterfaceInternal healthInterfaceInternal) {
+        mHealthInterfaceInternal = healthInterfaceInternal;
+    }
+
+    private int getActiveChargingLimit() {
+        return mHealthInterfaceInternal != null
+                ? mHealthInterfaceInternal.getActiveChargingLimit()
+                : HealthInterfaceInternal.CHARGING_LIMIT_NONE;
     }
 
     /**
@@ -13129,7 +13149,15 @@ public class BatteryStatsImpl extends BatteryStats {
         if (mBatteryStatsConfig.shouldResetOnUnplugHighBatteryLevel()) {
             // Allow resetting due to currently being at high battery level
             if (batteryStatus == BatteryManager.BATTERY_STATUS_FULL) return true;
-            if (batteryLevel >= mBatteryStatsConfig.getHighBatteryLevelAfterCharge()) return true;
+            final int activeChargingLimit = getActiveChargingLimit();
+            if (activeChargingLimit > 0) {
+                if (batteryLevel >= activeChargingLimit
+                        || mMaxChargeStepLevel >= activeChargingLimit) {
+                    return true;
+                }
+            } else if (batteryLevel >= mBatteryStatsConfig.getHighBatteryLevelAfterCharge()) {
+                return true;
+            }
         }
         if (mBatteryStatsConfig.shouldResetOnUnplugAfterSignificantCharge()) {
             // Allow resetting after a significant charge (from a very low level to a now very
@@ -13165,7 +13193,9 @@ public class BatteryStatsImpl extends BatteryStats {
                 Slog.i(TAG, "Resetting battery stats: level=" + level + " status=" + oldStatus
                         + " dischargeLevel=" + mDischargePlugLevel
                         + " lowAmount=" + getLowDischargeAmountSinceCharge()
-                        + " highAmount=" + getHighDischargeAmountSinceCharge());
+                        + " highAmount=" + getHighDischargeAmountSinceCharge()
+                        + " maxChargeLevel=" + mMaxChargeStepLevel
+                        + " chargingLimit=" + getActiveChargingLimit());
                 // Before we write, collect a snapshot of the final aggregated
                 // stats to be reported in the next checkin.  Only do this if we have
                 // a sufficient amount of data to make it interesting.

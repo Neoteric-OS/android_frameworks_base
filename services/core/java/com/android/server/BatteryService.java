@@ -85,6 +85,7 @@ import android.util.BoostFramework;
 
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.app.IBatteryStats;
+import com.android.internal.lineage.health.HealthInterface;
 import com.android.internal.logging.MetricsLogger;
 import com.android.internal.os.SomeArgs;
 import com.android.internal.util.DumpUtils;
@@ -92,6 +93,7 @@ import com.android.server.am.BatteryStatsService;
 import com.android.server.health.HealthServiceWrapper;
 import com.android.server.lights.LightsManager;
 import com.android.server.lights.LogicalLight;
+import com.android.server.lineage.health.HealthInterfaceInternal;
 
 import java.io.File;
 import java.io.FileDescriptor;
@@ -160,6 +162,7 @@ public final class BatteryService extends SystemService {
 
     private final Context mContext;
     private final IBatteryStats mBatteryStats;
+    private HealthInterfaceInternal mHealthInterfaceInternal;
     BinderService mBinderService;
     private final Handler mHandler;
     private final Runnable mSendEnqueuedBatteryLevelChangedEvents =
@@ -170,6 +173,7 @@ public final class BatteryService extends SystemService {
     private HealthInfo mHealthInfo;
     private final HealthInfo mLastHealthInfo = new HealthInfo();
     private boolean mBatteryLevelCritical;
+    private int mMaxBatteryLevelWhilePlugged = -1;
 // QTI_BEGIN: BoostFramework for battery perf hint
     private BoostFramework mPerfBoost = new BoostFramework();
 // QTI_END
@@ -529,8 +533,15 @@ public final class BatteryService extends SystemService {
                         Settings.Global.LOW_POWER_MODE_TRIGGER_LEVEL),
                         false, obs, UserHandle.USER_ALL);
                 updateBatteryWarningLevelLocked();
+                mHealthInterfaceInternal = LocalServices.getService(HealthInterfaceInternal.class);
             }
         }
+    }
+
+    private int getActiveChargingLimit() {
+        return mHealthInterfaceInternal != null
+                ? mHealthInterfaceInternal.getActiveChargingLimit()
+                : HealthInterfaceInternal.CHARGING_LIMIT_NONE;
     }
 
     private void registerHealthCallback() {
@@ -997,6 +1008,16 @@ public final class BatteryService extends SystemService {
             // them will get the new sequence number at that point.  (See for example how testing
             // of JobScheduler's BatteryController works.)
 
+            if (mPlugType != BATTERY_PLUGGED_NONE) {
+                if (mLastBroadcastPlugType <= BATTERY_PLUGGED_NONE
+                        || mMaxBatteryLevelWhilePlugged < 0) {
+                    mMaxBatteryLevelWhilePlugged = mHealthInfo.batteryLevel;
+                } else {
+                    mMaxBatteryLevelWhilePlugged =
+                            Math.max(mMaxBatteryLevelWhilePlugged, mHealthInfo.batteryLevel);
+                }
+            }
+
             boolean rateLimitBatteryChangedBroadcast = rateLimitBatteryChangedBroadcast(force);
 
             if (!rateLimitBatteryChangedBroadcast) {
@@ -1007,6 +1028,10 @@ public final class BatteryService extends SystemService {
                     || (mHealthInfo.batteryStatus == BatteryManager.BATTERY_STATUS_FULL
                             && mLastBroadcastBatteryStatus != BatteryManager.BATTERY_STATUS_FULL)) {
                 sendBatteryLevelChangedIntentLocked();
+            }
+
+            if (mPlugType == BATTERY_PLUGGED_NONE) {
+                mMaxBatteryLevelWhilePlugged = -1;
             }
 
 
@@ -1166,6 +1191,22 @@ public final class BatteryService extends SystemService {
         event.putInt(BatteryManager.EXTRA_CHARGING_STATUS, mHealthInfo.chargingState);
         event.putInt(BatteryManager.EXTRA_CAPACITY_LEVEL, mHealthInfo.batteryCapacityLevel);
 
+        final int activeChargingLimit = getActiveChargingLimit();
+        final boolean isChargingLimitReached;
+        if (activeChargingLimit > 0) {
+            if (mPlugType != BATTERY_PLUGGED_NONE) {
+                isChargingLimitReached = mHealthInfo.batteryLevel >= activeChargingLimit;
+            } else if (mLastBroadcastPlugType > BATTERY_PLUGGED_NONE) {
+                isChargingLimitReached = mHealthInfo.batteryLevel >= activeChargingLimit
+                        || mMaxBatteryLevelWhilePlugged >= activeChargingLimit;
+            } else {
+                isChargingLimitReached = false;
+            }
+        } else {
+            isChargingLimitReached = false;
+        }
+        event.putBoolean(HealthInterface.EXTRA_CHARGING_LIMIT_REACHED, isChargingLimitReached);
+
         boolean queueWasEmpty = mBatteryLevelsEventQueue.isEmpty();
         mBatteryLevelsEventQueue.add(event);
         // Make sure queue is bounded and doesn't exceed intent payload limits
@@ -1174,10 +1215,11 @@ public final class BatteryService extends SystemService {
         }
 
         final boolean isFullCharge = mHealthInfo.batteryLevel >= BATTERY_SCALE
-                || mHealthInfo.batteryStatus == BatteryManager.BATTERY_STATUS_FULL;
+                || mHealthInfo.batteryStatus == BatteryManager.BATTERY_STATUS_FULL
+                || isChargingLimitReached;
         if (isFullCharge) {
-            // Flush immediately when reaching full charge so listeners observe the full charge
-            // state without throttle delay.
+            // Flush immediately when reaching full charge or active charging limit so listeners
+            // observe the state without throttle delay.
             mHandler.removeCallbacks(mSendEnqueuedBatteryLevelChangedEvents);
             mHandler.post(mSendEnqueuedBatteryLevelChangedEvents);
         } else if (queueWasEmpty) {

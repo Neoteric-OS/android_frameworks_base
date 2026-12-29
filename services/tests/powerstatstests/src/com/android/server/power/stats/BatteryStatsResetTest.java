@@ -27,6 +27,8 @@ import android.os.BatteryManager;
 import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
 
+import com.android.server.lineage.health.HealthInterfaceInternal;
+
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -144,6 +146,75 @@ public class BatteryStatsResetTest {
         // Reset should not occur since the high battery level logic has been disabled.
         assertThat(mBatteryStatsImpl.getStatsStartRealtime()).isEqualTo(expectedResetTimeUs);
         assertThat(mBatteryStatsImpl.getHistory().getStartTime()).isEqualTo(initialStartTime);
+    }
+
+    @Test
+    public void testResetOnUnplug_lineageChargingLimit() {
+        when(mConfig.shouldResetOnUnplugHighBatteryLevel()).thenReturn(true);
+        when(mConfig.getHighBatteryLevelAfterCharge()).thenReturn(79);
+        when(mConfig.shouldResetOnUnplugAfterSignificantCharge()).thenReturn(false);
+
+        final int[] activeLimit = {70};
+        mBatteryStatsImpl.setHealthInterfaceInternal(new HealthInterfaceInternal() {
+            @Override
+            public int getActiveChargingLimit() {
+                return activeLimit[0];
+            }
+        });
+
+        long expectedResetTimeUs = 0;
+
+        unplugBattery();
+        dischargeToLevel(40);
+
+        // Below 70% limit: should not reset.
+        plugBattery(BatteryManager.BATTERY_PLUGGED_USB);
+        chargeToLevel(69);
+        unplugBattery();
+        assertThat(mBatteryStatsImpl.getStatsStartRealtime()).isEqualTo(expectedResetTimeUs);
+
+        // At 70% limit (below static 79% config): should reset on unplug.
+        plugBattery(BatteryManager.BATTERY_PLUGGED_USB);
+        chargeToLevel(70);
+        unplugBattery();
+        expectedResetTimeUs = mMockClock.elapsedRealtime() * 1000;
+        assertThat(mBatteryStatsImpl.getStatsStartRealtime()).isEqualTo(expectedResetTimeUs);
+
+        // Reach 70% limit while plugged in, drift down within recharge margin, then unplug:
+        // should still reset because max charge level reached the limit.
+        dischargeToLevel(40);
+        plugBattery(BatteryManager.BATTERY_PLUGGED_USB);
+        chargeToLevel(70);
+        mBatteryStatus = BatteryManager.BATTERY_STATUS_NOT_CHARGING;
+        prepareBatteryLevel(68);
+        incTimeMs(5000);
+        updateBatteryState();
+        unplugBattery();
+        expectedResetTimeUs = mMockClock.elapsedRealtime() * 1000;
+        assertThat(mBatteryStatsImpl.getStatsStartRealtime()).isEqualTo(expectedResetTimeUs);
+
+        // Limit above static 79% config (90%): should not reset at 85%, should reset at 90%.
+        activeLimit[0] = 90;
+        dischargeToLevel(50);
+        plugBattery(BatteryManager.BATTERY_PLUGGED_USB);
+        chargeToLevel(85);
+        unplugBattery();
+        assertThat(mBatteryStatsImpl.getStatsStartRealtime()).isEqualTo(expectedResetTimeUs);
+
+        plugBattery(BatteryManager.BATTERY_PLUGGED_USB);
+        chargeToLevel(90);
+        unplugBattery();
+        expectedResetTimeUs = mMockClock.elapsedRealtime() * 1000;
+        assertThat(mBatteryStatsImpl.getStatsStartRealtime()).isEqualTo(expectedResetTimeUs);
+
+        // When no charging limit is active, falls back to static config (79%).
+        activeLimit[0] = HealthInterfaceInternal.CHARGING_LIMIT_NONE;
+        dischargeToLevel(50);
+        plugBattery(BatteryManager.BATTERY_PLUGGED_USB);
+        chargeToLevel(79);
+        unplugBattery();
+        expectedResetTimeUs = mMockClock.elapsedRealtime() * 1000;
+        assertThat(mBatteryStatsImpl.getStatsStartRealtime()).isEqualTo(expectedResetTimeUs);
     }
 
     @Test
