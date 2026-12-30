@@ -1872,12 +1872,36 @@ public class AudioService extends IAudioService.Stub
     }
 
     private boolean isMultiFocus() {
-        ContentResolver cr = mContext.getContentResolver();
-        /*boolean multiAudioFocusEnabledDefault =
-                audioFocusDesktop() && mContext.getResources().getBoolean(
-                        com.android.internal.R.bool.config_multi_audio_focus_enabled_default);*/
-        return Settings.System.getIntForUser(cr,
-                Settings.System.SHOW_APP_VOLUME, 1, cr.getUserId()) != 0;
+        return mSettings.getSystemIntForUser(mContentResolver,
+                Settings.System.SHOW_APP_VOLUME, 0 /* default */, UserHandle.USER_CURRENT) != 0;
+    }
+
+    private void updateMultiAudioFocus() {
+        final boolean enabled = isMultiFocus();
+        if (mMediaFocusControl != null
+                && mMediaFocusControl.getMultiAudioFocusEnabled() != enabled) {
+            mMediaFocusControl.updateMultiAudioFocus(enabled);
+            if (!enabled) {
+                mDeviceBroker.postBroadcastBecomingNoisy();
+            }
+        }
+        MediaFocusControl[] focusStacks = null;
+        synchronized (mFocusEnvironmentsLock) {
+            if (!mFocusEnvironmentsMap.isEmpty()) {
+                int size = mFocusEnvironmentsMap.size();
+                focusStacks = new MediaFocusControl[size];
+                for (int i = 0; i < size; i++) {
+                    focusStacks[i] = mFocusEnvironmentsMap.valueAt(i);
+                }
+            }
+        }
+        if (focusStacks != null) {
+            for (MediaFocusControl mfc : focusStacks) {
+                if (mfc.getMultiAudioFocusEnabled() != enabled) {
+                    mfc.updateMultiAudioFocus(enabled);
+                }
+            }
+        }
     }
 
     private void initVolumeStreamStates() {
@@ -3623,6 +3647,8 @@ public class AudioService extends IAudioService.Stub
         updateMasterMono(cr);
 
         updateMasterBalance(cr);
+
+        updateMultiAudioFocus();
 
         // Each stream will read its own persisted settings
 
@@ -12233,6 +12259,8 @@ public class AudioService extends IAudioService.Stub
     }
 
     private class SettingsObserver extends ContentObserver {
+        private final Uri mShowAppVolumeUri =
+                Settings.System.getUriFor(Settings.System.SHOW_APP_VOLUME);
 
         SettingsObserver() {
             super(new Handler());
@@ -12250,6 +12278,8 @@ public class AudioService extends IAudioService.Stub
                     Settings.System.MASTER_MONO), false, this, UserHandle.USER_ALL);
             mContentResolver.registerContentObserver(Settings.System.getUriFor(
                     Settings.System.MASTER_BALANCE), false, this, UserHandle.USER_ALL);
+            mContentResolver.registerContentObserver(mShowAppVolumeUri, false, this,
+                    UserHandle.USER_ALL);
 
             mEncodedSurroundMode = mSettings.getGlobalInt(
                     mContentResolver, Settings.Global.ENCODED_SURROUND_OUTPUT,
@@ -12263,6 +12293,15 @@ public class AudioService extends IAudioService.Stub
 
             mContentResolver.registerContentObserver(Settings.Secure.getUriFor(
                     Settings.Secure.VOICE_INTERACTION_SERVICE), false, this);
+        }
+
+        @Override
+        public void onChange(boolean selfChange, Uri uri) {
+            if (mShowAppVolumeUri.equals(uri)) {
+                updateMultiAudioFocus();
+                return;
+            }
+            super.onChange(selfChange, uri);
         }
 
         @Override
