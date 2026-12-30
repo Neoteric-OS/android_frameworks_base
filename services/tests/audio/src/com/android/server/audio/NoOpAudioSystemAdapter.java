@@ -250,4 +250,19 @@ public class NoOpAudioSystemAdapter extends AudioSystemAdapter {
             List<AudioMixerAttributes> mixerAttrList) {
         return AudioSystem.AUDIO_STATUS_OK;
     }
+
+    @Override
+    public int setAppVolume(@NonNull String packageName, float volume) {
+        return AudioSystem.SUCCESS;
+    }
+
+    @Override
+    public int setAppMute(@NonNull String packageName, boolean mute) {
+        return AudioSystem.SUCCESS;
+    }
+
+    @Override
+    public int resetAppVolumes() {
+        return AudioSystem.SUCCESS;
+    }
 }

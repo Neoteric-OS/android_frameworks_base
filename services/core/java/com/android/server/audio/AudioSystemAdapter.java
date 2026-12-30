@@ -951,4 +951,25 @@ public class AudioSystemAdapter implements AudioSystem.RoutingUpdateCallback,
         }
         pw.println("\n");
     }
+
+    /**
+     * Same as {@link AudioSystem#setAppVolume(String, float)}
+     */
+    public int setAppVolume(@NonNull String packageName, float volume) {
+        return AudioSystem.setAppVolume(packageName, volume);
+    }
+
+    /**
+     * Same as {@link AudioSystem#setAppMute(String, boolean)}
+     */
+    public int setAppMute(@NonNull String packageName, boolean mute) {
+        return AudioSystem.setAppMute(packageName, mute);
+    }
+
+    /**
+     * Same as {@link AudioSystem#resetAppVolumes()}
+     */
+    public int resetAppVolumes() {
+        return AudioSystem.resetAppVolumes();
+    }
 }

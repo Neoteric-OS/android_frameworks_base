@@ -2246,6 +2246,8 @@ public class AudioSystem
     public static native int setAppMute(@NonNull String packageName, boolean mute);
     /** @hide */
     public static native int listAppVolumes(ArrayList<AppVolume> volumes);
+    /** @hide */
+    public static native int resetAppVolumes();
 
     /** @hide
      * Conversion from a device set to a bit mask.

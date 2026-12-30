@@ -156,6 +156,12 @@ interface IAudioService {
     void setMasterMute(boolean mute, int flags, String callingPackage, int userId,
             in String attributionTag);
 
+    @EnforcePermission("MODIFY_AUDIO_ROUTING")
+    int setAppVolume(String packageName, float volume);
+
+    @EnforcePermission("MODIFY_AUDIO_ROUTING")
+    int setAppMute(String packageName, boolean mute);
+
     @UnsupportedAppUsage
     int getStreamVolume(int streamType);
 

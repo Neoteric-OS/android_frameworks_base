@@ -12174,6 +12174,12 @@ public final class Settings {
         public static final String AUDIO_DEVICE_INVENTORY = "audio_device_inventory";
 
         /**
+         * Persisted per-app volume and mute states.
+         * @hide
+         */
+        public static final String APP_VOLUME_STATES = "app_volume_states";
+
+        /**
          * Stores a boolean that defines whether the CSD as a feature is enabled or not.
          * @hide
          */

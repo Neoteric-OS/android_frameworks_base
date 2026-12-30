@@ -987,6 +987,12 @@ android_media_AudioSystem_setAppMute(JNIEnv *env, jobject thiz, jstring packageN
     return (jint) check_AudioSystem_Command(AudioSystem::setAppMute(package8, mute));
 }
 
+static jint
+android_media_AudioSystem_resetAppVolumes(JNIEnv *env, jobject thiz)
+{
+    return (jint) check_AudioSystem_Command(AudioSystem::resetAppVolumes());
+}
+
 jint convertAppVolumeFromNative(JNIEnv *env, jobject *jAppVolume, const media::AppVolume *AppVolume)
 {
     jint jStatus = (jint)AUDIO_JAVA_SUCCESS;
@@ -3717,6 +3723,8 @@ static const JNINativeMethod gMethods[] = {
                                android_media_AudioSystem_setAppMute),
         MAKE_JNI_NATIVE_METHOD("listAppVolumes", "(Ljava/util/ArrayList;)I",
                                android_media_AudioSystem_listAppVolumes),
+        MAKE_JNI_NATIVE_METHOD("resetAppVolumes", "()I",
+                               android_media_AudioSystem_resetAppVolumes),
 };
 
 static const JNINativeMethod gEventHandlerMethods[] =

@@ -552,6 +552,7 @@ public class AudioService extends IAudioService.Stub
     private static final int MSG_UPDATE_CONTEXTUAL_VOLUMES = 56;
     private static final int MSG_PERSIST_VOLUME_MUTE = 57;
     private static final int MSG_PERSIST_VOLUME_GROUP_MUTE = 58;
+    private static final int MSG_PERSIST_APP_VOLUMES = 59;
 
     /**
      * Messages handled by the {@link SoundDoseHelper}, do not exceed
@@ -1304,6 +1305,20 @@ public class AudioService extends IAudioService.Stub
     // Lock for synchronizing access to the focus environments map
     private final Object mFocusEnvironmentsLock = new Object();
 
+    private static final class AppVolumeState {
+        float volume;
+        boolean muted;
+
+        AppVolumeState(float volume, boolean muted) {
+            this.volume = volume;
+            this.muted = muted;
+        }
+    }
+
+    private final Object mAppVolumesLock = new Object();
+    @GuardedBy("mAppVolumesLock")
+    private final ArrayMap<String, AppVolumeState> mAppVolumes = new ArrayMap<>();
+
     // A map of additional MediaFocusControl objects, each controlling focus on a separate
     // environment independently of the main media focus control and keyed by an audio focus
     // environment IBinder token
@@ -1904,6 +1919,187 @@ public class AudioService extends IAudioService.Stub
         }
     }
 
+    @Override
+    @android.annotation.EnforcePermission(MODIFY_AUDIO_ROUTING)
+    public int setAppVolume(String packageName, float volume) {
+        super.setAppVolume_enforcePermission();
+        if (TextUtils.isEmpty(packageName) || Float.isNaN(volume)) {
+            return AudioSystem.BAD_VALUE;
+        }
+        final float clampedVolume = Math.max(0.0f, Math.min(1.0f, volume));
+        final long identity = Binder.clearCallingIdentity();
+        try {
+            final int userId = getCurrentUserIdFromCache();
+            final String serialized;
+            synchronized (mAppVolumesLock) {
+                AppVolumeState state = mAppVolumes.get(packageName);
+                if (state == null) {
+                    if (clampedVolume != 1.0f) {
+                        mAppVolumes.put(packageName, new AppVolumeState(clampedVolume, false));
+                    }
+                } else {
+                    state.volume = clampedVolume;
+                    if (state.volume == 1.0f && !state.muted) {
+                        mAppVolumes.remove(packageName);
+                    }
+                }
+                serialized = serializeAppVolumesLocked();
+            }
+            sendMsg(mAudioHandler, MSG_PERSIST_APP_VOLUMES, SENDMSG_REPLACE,
+                    userId, 0, serialized, PERSIST_DELAY);
+            if (isMultiFocus()) {
+                return mAudioSystem.setAppVolume(packageName, clampedVolume);
+            }
+            return AudioSystem.SUCCESS;
+        } finally {
+            Binder.restoreCallingIdentity(identity);
+        }
+    }
+
+    @Override
+    @android.annotation.EnforcePermission(MODIFY_AUDIO_ROUTING)
+    public int setAppMute(String packageName, boolean mute) {
+        super.setAppMute_enforcePermission();
+        if (TextUtils.isEmpty(packageName)) {
+            return AudioSystem.BAD_VALUE;
+        }
+        final long identity = Binder.clearCallingIdentity();
+        try {
+            final int userId = getCurrentUserIdFromCache();
+            final String serialized;
+            synchronized (mAppVolumesLock) {
+                AppVolumeState state = mAppVolumes.get(packageName);
+                if (state == null) {
+                    if (mute) {
+                        mAppVolumes.put(packageName, new AppVolumeState(1.0f, true));
+                    }
+                } else {
+                    state.muted = mute;
+                    if (state.volume == 1.0f && !state.muted) {
+                        mAppVolumes.remove(packageName);
+                    }
+                }
+                serialized = serializeAppVolumesLocked();
+            }
+            sendMsg(mAudioHandler, MSG_PERSIST_APP_VOLUMES, SENDMSG_REPLACE,
+                    userId, 0, serialized, PERSIST_DELAY);
+            if (isMultiFocus()) {
+                return mAudioSystem.setAppMute(packageName, mute);
+            }
+            return AudioSystem.SUCCESS;
+        } finally {
+            Binder.restoreCallingIdentity(identity);
+        }
+    }
+
+    @GuardedBy("mAppVolumesLock")
+    private String serializeAppVolumesLocked() {
+        final int size = mAppVolumes.size();
+        if (size == 0) {
+            return "";
+        }
+        final StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < size; i++) {
+            final String pkg = mAppVolumes.keyAt(i);
+            final AppVolumeState state = mAppVolumes.valueAt(i);
+            if (state.volume == 1.0f && !state.muted) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append(';');
+            }
+            sb.append(pkg).append('=').append(Float.toString(state.volume))
+                    .append(':').append(state.muted ? 1 : 0);
+        }
+        return sb.toString();
+    }
+
+    private void readPersistedAppVolumes() {
+        final String raw = mSettings.getSecureStringForUser(mContentResolver,
+                Settings.Secure.APP_VOLUME_STATES, UserHandle.USER_CURRENT);
+        synchronized (mAppVolumesLock) {
+            mAppVolumes.clear();
+            if (!TextUtils.isEmpty(raw)) {
+                final String[] entries = raw.split(";");
+                for (String entry : entries) {
+                    final int eqIdx = entry.indexOf('=');
+                    if (eqIdx <= 0) {
+                        continue;
+                    }
+                    final String pkg = entry.substring(0, eqIdx);
+                    final String valuePart = entry.substring(eqIdx + 1);
+                    final int colonIdx = valuePart.indexOf(':');
+                    final String volStr = colonIdx >= 0
+                            ? valuePart.substring(0, colonIdx) : valuePart;
+                    final boolean muted = colonIdx >= 0
+                            && "1".equals(valuePart.substring(colonIdx + 1));
+                    try {
+                        final float parsed = Float.parseFloat(volStr);
+                        if (Float.isNaN(parsed)) {
+                            continue;
+                        }
+                        final float clamped = Math.max(0.0f, Math.min(1.0f, parsed));
+                        if (clamped != 1.0f || muted) {
+                            mAppVolumes.put(pkg, new AppVolumeState(clamped, muted));
+                        }
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+        }
+        applyAppVolumesToAudioFlinger();
+    }
+
+    private void applyAppVolumesToAudioFlinger() {
+        mAudioSystem.resetAppVolumes();
+        if (!isMultiFocus()) {
+            return;
+        }
+        final ArrayMap<String, AppVolumeState> snapshot;
+        synchronized (mAppVolumesLock) {
+            final int size = mAppVolumes.size();
+            if (size == 0) {
+                return;
+            }
+            snapshot = new ArrayMap<>(size);
+            for (int i = 0; i < size; i++) {
+                final AppVolumeState state = mAppVolumes.valueAt(i);
+                snapshot.put(mAppVolumes.keyAt(i), new AppVolumeState(state.volume, state.muted));
+            }
+        }
+        for (int i = 0; i < snapshot.size(); i++) {
+            final String pkg = snapshot.keyAt(i);
+            final AppVolumeState state = snapshot.valueAt(i);
+            if (state.volume != 1.0f) {
+                mAudioSystem.setAppVolume(pkg, state.volume);
+            }
+            if (state.muted) {
+                mAudioSystem.setAppMute(pkg, true);
+            }
+        }
+    }
+
+    private void onPersistAppVolumes(int userId, String serialized) {
+        if (!mSystemServer.isPrivileged()) {
+            return;
+        }
+        mSettings.putSecureStringForUser(mContentResolver,
+                Settings.Secure.APP_VOLUME_STATES, serialized != null ? serialized : "", userId);
+    }
+
+    private void flushPendingAppVolumesPersist(int userId) {
+        if (!mAudioHandler.hasMessages(MSG_PERSIST_APP_VOLUMES)) {
+            return;
+        }
+        mAudioHandler.removeMessages(MSG_PERSIST_APP_VOLUMES);
+        final String serialized;
+        synchronized (mAppVolumesLock) {
+            serialized = serializeAppVolumesLocked();
+        }
+        sendMsg(mAudioHandler, MSG_PERSIST_APP_VOLUMES, SENDMSG_QUEUE,
+                userId, 0, serialized, 0);
+    }
+
     private void initVolumeStreamStates() {
         int numStreamTypes = AudioSystem.getNumStreamTypes();
         synchronized (mVolumeStateLock) {
@@ -2388,6 +2584,9 @@ public class AudioService extends IAudioService.Stub
 
         // Restore audio balance
         updateMasterBalance(mContentResolver);
+
+        // Restore persisted per-app volumes
+        applyAppVolumesToAudioFlinger();
 
         // Restore ringer mode
         setRingerModeInt(getRingerModeInternal(), false);
@@ -3649,6 +3848,8 @@ public class AudioService extends IAudioService.Stub
         updateMasterBalance(cr);
 
         updateMultiAudioFocus();
+
+        readPersistedAppVolumes();
 
         // Each stream will read its own persisted settings
 
@@ -11988,6 +12189,10 @@ public class AudioService extends IAudioService.Stub
                     onPersistInputGainIndex((AudioDeviceAttributes) msg.obj);
                     break;
 
+                case MSG_PERSIST_APP_VOLUMES:
+                    onPersistAppVolumes(msg.arg1, (String) msg.obj);
+                    break;
+
                 case MSG_PERSIST_RINGER_MODE:
                     // note that the value persisted is the current ringer mode, not the
                     // value of ringer mode as of the time the request was made to persist
@@ -12299,6 +12504,7 @@ public class AudioService extends IAudioService.Stub
         public void onChange(boolean selfChange, Uri uri) {
             if (mShowAppVolumeUri.equals(uri)) {
                 updateMultiAudioFocus();
+                applyAppVolumesToAudioFlinger();
                 return;
             }
             super.onChange(selfChange, uri);
@@ -12523,6 +12729,7 @@ public class AudioService extends IAudioService.Stub
                     // switch (i.e. first boot)
                     mDeviceBroker.postBroadcastBecomingNoisy();
                 }
+                flushPendingAppVolumesPersist(mCurrentUserId);
                 mUserSwitchedReceived = true;
                 mCurrentUserId = getCurrentUserId();
                 Slog.w(TAG, "ACTION_USER_SWITCHED CurrentUserId: " + mCurrentUserId);
