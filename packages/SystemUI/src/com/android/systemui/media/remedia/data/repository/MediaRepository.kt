@@ -472,7 +472,7 @@ constructor(
         }
     }
 
-    private suspend fun getScheme(
+    internal suspend fun getScheme(
         artwork: android.graphics.drawable.Icon?,
         packageName: String,
         @UserIdInt userId: Int,

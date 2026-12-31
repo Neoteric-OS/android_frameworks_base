@@ -39,6 +39,8 @@ object MediaControlDrawables {
         return prevIcon ?: context.getDrawable(R.drawable.ic_media_prev).also { prevIcon = it }
     }
 
+    fun isSkipIcon(icon: Drawable): Boolean = icon === prevIcon || icon === nextIcon
+
     fun getLeAudioSharing(context: Context): Drawable? {
         return leAudioSharing
             ?: context.getDrawable(com.android.settingslib.R.drawable.ic_bt_le_audio_sharing).also {

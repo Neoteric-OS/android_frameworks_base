@@ -22,6 +22,7 @@ import android.location.flags.Flags.locationIndicatorsAnimation
 import android.location.flags.Flags.locationIndicatorsEnabled
 import android.provider.DeviceConfig
 import android.provider.DeviceConfig.NAMESPACE_PRIVACY
+import android.view.Display
 import com.android.internal.annotations.VisibleForTesting
 import com.android.systemui.Flags
 import com.android.systemui.dagger.qualifiers.Main
@@ -30,6 +31,7 @@ import com.android.systemui.display.dagger.SystemUIDisplaySubcomponent.PerDispla
 import com.android.systemui.display.domain.interactor.ConnectedDisplayInteractor
 import com.android.systemui.log.LogBuffer
 import com.android.systemui.log.core.LogLevel
+import com.android.systemui.neoteric.livepill.data.LivePillRepository
 import com.android.systemui.privacy.PrivacyChipBuilder
 import com.android.systemui.privacy.PrivacyItem
 import com.android.systemui.privacy.PrivacyItemController
@@ -59,6 +61,7 @@ constructor(
     connectedDisplayInteractor: ConnectedDisplayInteractor,
     @SystemEventCoordinatorLog private val logBuffer: LogBuffer,
     @Main private val mainCoroutineContext: CoroutineContext,
+    private val livePillRepository: LivePillRepository,
 ) {
 
     private val tag = "SystemEventCoordinator(displayId=${context.displayId})"
@@ -136,7 +139,10 @@ constructor(
 
             private fun notifyListeners(@IntRange(from = 0, to = 100) batteryLevel: Int) {
                 // We only care about the plugged in status
-                if (plugged) notifyPluggedIn(batteryLevel)
+                val isInLivePill =
+                    context.displayId == Display.DEFAULT_DISPLAY &&
+                        livePillRepository.announcesCharging.value
+                if (plugged && !isInLivePill) notifyPluggedIn(batteryLevel)
             }
         }
 

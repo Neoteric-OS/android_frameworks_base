@@ -7221,6 +7221,27 @@ public final class Settings {
                 "status_bar_ticker_tick_duration";
 
         /**
+         * Whether to show live activities in LivePill instead of status bar chips.
+         * Default 1
+         * @hide
+         */
+        public static final String LIVE_PILL_ENABLED = "live_pill_enabled";
+
+        /**
+         * Whether LivePill shows playing media.
+         * Default 1
+         * @hide
+         */
+        public static final String LIVE_PILL_MEDIA = "live_pill_media";
+
+        /**
+         * Whether LivePill shows device events, like charging or a connected headset.
+         * Default 1
+         * @hide
+         */
+        public static final String LIVE_PILL_SYSTEM_EVENTS = "live_pill_system_events";
+
+        /**
          * Whether to play notification sound and vibrations when the screen is on
          * @hide
          */

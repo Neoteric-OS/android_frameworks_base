@@ -210,6 +210,22 @@ constructor(
     }
 
     /**
+     * Every active chip in order of priority, with its full content and regardless of how many fit
+     * in the status bar.
+     */
+    val rankedChips: Flow<List<OngoingActivityChipModel.Active>> =
+        incomingChipBundle
+            .map { bundle ->
+                val ranked = rankChips(bundle)
+                // Screen recording also reports itself as sharing; see [rankChips].
+                val isRecording = bundle.screenRecord is OngoingActivityChipModel.Active
+                (ranked.active + ranked.overflow).filterNot {
+                    isRecording && it == bundle.shareToApp
+                }
+            }
+            .distinctUntilChanged()
+
+    /**
      * A flow modeling the active and inactive chips as well as which should be shown in the status
      * bar after accounting for possibly multiple ongoing activities and animation requirements.
      */

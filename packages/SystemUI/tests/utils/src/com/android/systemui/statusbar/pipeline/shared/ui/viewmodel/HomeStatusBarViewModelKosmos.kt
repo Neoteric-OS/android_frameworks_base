@@ -26,6 +26,7 @@ import com.android.systemui.kosmos.backgroundScope
 import com.android.systemui.kosmos.testDispatcher
 import com.android.systemui.log.logBufferFactory
 import com.android.systemui.log.table.tableLogBufferFactory
+import com.android.systemui.neoteric.livepill.data.livePillRepository
 import com.android.systemui.scene.domain.interactor.sceneInteractor
 import com.android.systemui.shade.display.domain.interactor.shadeExpansionTargetDisplayInteractor
 import com.android.systemui.shade.domain.interactor.displayAwareShadeElementToggleInteractor
@@ -113,6 +114,7 @@ var Kosmos.homeStatusBarViewModelFactory: (Int) -> HomeStatusBarViewModel by
                 deviceProvisioningInteractor = deviceProvisioningInteractor,
                 userLogoutInteractor = userLogoutInteractor,
                 scrollToTopInteractor = scrollToTopInteractor,
+                livePillRepository = livePillRepository,
             )
         }
     }

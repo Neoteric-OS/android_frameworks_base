@@ -211,6 +211,26 @@
     <string name="statusbar_volte_title">HD calling</string>
     <string name="statusbar_vowifi_title">Wi-Fi calling</string>
 
+    <!-- LivePill: titles of live activities and events -->
+    <string name="live_pill_recording">Recording screen</string>
+    <string name="live_pill_sharing">Sharing screen</string>
+    <string name="live_pill_casting">Casting</string>
+    <string name="live_pill_charging">Charging</string>
+    <!-- LivePill: buttons -->
+    <string name="live_pill_stop">Stop</string>
+    <string name="live_pill_turn_off">Turn off</string>
+    <string name="live_pill_turn_on">Turn on</string>
+    <string name="live_pill_call_answer">Answer</string>
+    <string name="live_pill_call_decline">Decline</string>
+    <string name="live_pill_call_hang_up">Hang up</string>
+    <!-- LivePill: accessibility labels -->
+    <string name="live_pill_expand">Expand</string>
+    <string name="live_pill_collapse">Collapse</string>
+    <string name="live_pill_open">Open app</string>
+    <string name="live_pill_next">Show next activity</string>
+    <string name="live_pill_seek">Playback position</string>
+    <string name="live_pill_change_output">Change output device</string>
+
     <!-- Status bar network traffic monitor strings -->
     <string name="kilobitspersecond_short">kb/s</string>
     <string name="megabitspersecond_short">Mb/s</string>

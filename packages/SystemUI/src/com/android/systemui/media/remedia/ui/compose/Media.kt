@@ -97,6 +97,7 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
@@ -1947,12 +1948,6 @@ private fun Navigation(
                     )
                 }
 
-                val colors =
-                    colors(
-                        activeTrackColor = Color.White,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.3f),
-                        thumbColor = Color.White,
-                    )
                 if (isSeekBarVisible) {
                     // To allow the seek bar slider to fade in and out, it's tagged as an element.
                     OptionalElement(
@@ -1965,7 +1960,6 @@ private fun Navigation(
                             onScrubChange = viewModel.onScrubChange,
                             onScrubFinished = viewModel.onScrubFinished,
                             contentDescription = viewModel.contentDescription,
-                            colors = colors,
                         )
                     }
                 }
@@ -2011,14 +2005,21 @@ private fun Navigation(
 
 /** Renders the seek bar slider in an isolated scope with stable callbacks. */
 @Composable
-private fun MediaSeekBar(
+internal fun MediaSeekBar(
     progress: Float,
     isSquiggly: Boolean,
     onScrubChange: ((Float) -> Unit)?,
     onScrubFinished: ((Offset, Boolean) -> Unit)?,
     contentDescription: String,
-    colors: SliderColors,
+    modifier: Modifier = Modifier,
+    waveClock: FloatState? = null,
 ) {
+    val colors =
+        colors(
+            activeTrackColor = Color.White,
+            inactiveTrackColor = Color.White.copy(alpha = 0.3f),
+            thumbColor = Color.White,
+        )
     val interactionSource = remember { MutableInteractionSource() }
     val dragState = remember {
         object {
@@ -2076,13 +2077,14 @@ private fun MediaSeekBar(
             SeekBarTrack(
                 sliderState = sliderState,
                 isSquiggly = isSquiggly,
+                waveClock = waveClock,
                 colors = colors,
                 isThumbEnabled = isEnabled,
                 modifier = Modifier.fillMaxWidth(),
             )
         },
         modifier =
-            Modifier.fillMaxWidth()
+            modifier.fillMaxWidth()
                 .thenIf(contentDescription.isNotEmpty()) {
                     Modifier.semantics { stateDescription = contentDescription }
                 }
@@ -2161,6 +2163,7 @@ private fun SeekBarThumb(
 private fun SeekBarTrack(
     sliderState: SliderState,
     isSquiggly: Boolean,
+    waveClock: FloatState?,
     colors: SliderColors,
     isThumbEnabled: Boolean,
     modifier: Modifier = Modifier,
@@ -2188,26 +2191,33 @@ private fun SeekBarTrack(
         }
     }
 
-    // This animates the horizontal movement of the squiggle.
-    val animatedWaveOffset = remember { Animatable(0f) }
-
-    LaunchedEffect(isSquiggly, isActive) {
-        if (isSquiggly && isActive) {
-            animatedWaveOffset.snapTo(0f)
-            animatedWaveOffset.animateTo(
-                targetValue = 1f,
-                animationSpec =
-                    infiniteRepeatable(
-                        animation =
-                            tween(
-                                durationMillis = (1000 * (waveLength / waveSpeedDpPerSec)).toInt(),
-                                easing = LinearEasing,
+    // An always-visible overlay can supply a slower clock in seconds. Keep both clocks out of
+    // composition so only the wave layer has to move.
+    val period = waveLength / waveSpeedDpPerSec
+    val waveOffset =
+        if (waveClock != null) {
+            remember(waveClock, period) { derivedStateOf { (waveClock.floatValue / period) % 1f } }
+        } else {
+            val offset = remember { Animatable(0f) }
+            LaunchedEffect(isSquiggly, isActive, period) {
+                if (isSquiggly && isActive) {
+                    offset.snapTo(0f)
+                    offset.animateTo(
+                        targetValue = 1f,
+                        animationSpec =
+                            infiniteRepeatable(
+                                animation =
+                                    tween(
+                                        durationMillis = (1000 * period).toInt(),
+                                        easing = LinearEasing,
+                                    ),
+                                repeatMode = RepeatMode.Restart,
                             ),
-                        repeatMode = RepeatMode.Restart,
-                    ),
-            )
+                    )
+                }
+            }
+            offset.asState()
         }
-    }
 
     val density = LocalDensity.current
     val trackStrokeWidthPx = remember(density) { with(density) { 2.dp.toPx() } }
@@ -2297,7 +2307,7 @@ private fun SeekBarTrack(
                                     scaleY = 1f
                                 } else {
                                     alpha = 1f
-                                    translationX = -waveLengthPx * animatedWaveOffset.value
+                                    translationX = -waveLengthPx * waveOffset.value
                                     scaleY = ampRatio
                                 }
                             }
@@ -2380,7 +2390,7 @@ private fun SeekBarTrack(
         }
 
         val amplitudePx = amplitude.toPx()
-        val offsetPx = waveLengthPx * animatedWaveOffset.value
+        val offsetPx = waveLengthPx * waveOffset.value
         val pathMaxWidth = size.width + waveLengthPx
         val halfWaveCount = (pathMaxWidth / halfWaveLengthPx).toInt()
 

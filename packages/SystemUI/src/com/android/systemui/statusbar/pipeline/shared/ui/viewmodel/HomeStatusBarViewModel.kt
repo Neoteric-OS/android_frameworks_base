@@ -20,6 +20,7 @@ import android.annotation.ColorInt
 import android.content.res.Resources
 import android.graphics.Rect
 import android.graphics.RectF
+import android.view.Display
 import android.view.View
 import androidx.compose.runtime.getValue
 import com.android.app.tracing.FlowTracing.traceEach
@@ -45,6 +46,8 @@ import com.android.systemui.log.core.MessageInitializer
 import com.android.systemui.log.core.MessagePrinter
 import com.android.systemui.log.table.TableLogBufferFactory
 import com.android.systemui.log.table.logDiffsForTable
+import com.android.systemui.neoteric.livepill.data.LivePillFootprint
+import com.android.systemui.neoteric.livepill.data.LivePillRepository
 import com.android.systemui.plugins.DarkIconDispatcher
 import com.android.systemui.res.R
 import com.android.systemui.scene.domain.interactor.SceneInteractor
@@ -261,6 +264,10 @@ interface HomeStatusBarViewModel : Activatable {
     /** True if the user can click on the quick settings chip. */
     val isQuickSettingsChipClickable: Boolean
 
+    /** The space in the middle of the status bar that LivePill occupies, or null if it doesn't. */
+    val livePillFootprint: Flow<LivePillFootprint?>
+        get() = flowOf(null)
+
     /** True if the sign out button is currently visible. */
     val isSignOutButtonVisible: Boolean
 
@@ -313,6 +320,7 @@ constructor(
     deviceProvisioningInteractor: DeviceProvisioningInteractor,
     private val userLogoutInteractor: UserLogoutInteractor,
     private val scrollToTopInteractor: ScrollToTopInteractor,
+    livePillRepository: LivePillRepository,
 ) : HomeStatusBarViewModel, HydratedActivatable(enableEnqueuedActivations = true) {
 
     val logger = loggerFactory.getOrCreate(logBufferName(thisDisplayId), 60)
@@ -444,6 +452,15 @@ constructor(
             )
             .flowOn(bgDispatcher)
 
+    /** LivePill only lives on the default display. */
+    private val isLivePillHere = thisDisplayId == Display.DEFAULT_DISPLAY
+
+    private val areChipsInLivePill: Flow<Boolean> =
+        if (isLivePillHere) livePillRepository.ownsOngoingActivities else flowOf(false)
+
+    override val livePillFootprint: Flow<LivePillFootprint?> =
+        if (isLivePillHere) livePillRepository.footprint else flowOf(null)
+
     private val chipsVisibilityModel: StateFlow<ChipsVisibilityModel> =
         if (StatusBarHeadline.isEnabled) {
                 flowOf(
@@ -456,8 +473,9 @@ constructor(
                 combine(
                         ongoingActivityChipsViewModel.chips,
                         statusBarVisibilityInteractor.canShowOngoingActivityChips,
-                    ) { chips, canShow ->
-                        ChipsVisibilityModel(chips, areChipsAllowed = canShow)
+                        areChipsInLivePill,
+                    ) { chips, canShow, inLivePill ->
+                        ChipsVisibilityModel(chips, areChipsAllowed = canShow && !inLivePill)
                     }
                     .traceEach(trackGroup(TRACK_GROUP, "chips"), logcat = true) {
                         "Chips[allowed=${it.areChipsAllowed} numChips=${it.chips.active.size}]"
@@ -550,15 +568,9 @@ constructor(
         )
     }
 
-    private val hasOngoingActivityChips =
-        chipsVisibilityModel.map { it.chips.active.any { chip -> !chip.isHidden } }
-
     private val isAnyChipVisible =
-        combine(
-            hasOngoingActivityChips,
-            statusBarVisibilityInteractor.canShowOngoingActivityChips,
-        ) { hasChips, canShowChips ->
-            hasChips && canShowChips
+        chipsVisibilityModel.map { model ->
+            model.areChipsAllowed && model.chips.active.any { chip -> !chip.isHidden }
         }
 
     override val isClockVisible: Flow<VisibilityModel> =

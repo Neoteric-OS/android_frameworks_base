@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 Neoteric OS
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <!-- LivePill accents. Adjusted at runtime to contrast with its surface. -->
+    <color name="live_pill_capture">#FFFF5A52</color>
+    <color name="live_pill_charging">#FF3DD68C</color>
+</resources>

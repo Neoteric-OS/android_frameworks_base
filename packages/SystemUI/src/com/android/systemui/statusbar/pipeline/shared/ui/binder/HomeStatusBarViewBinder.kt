@@ -33,6 +33,7 @@ import com.android.app.animation.Interpolators
 import com.android.systemui.clock.ClockModernization
 import com.android.systemui.display.dagger.SystemUIDisplaySubcomponent.PerDisplaySingleton
 import com.android.systemui.lifecycle.repeatWhenAttached
+import com.android.systemui.neoteric.livepill.ui.LivePillStatusBarSpacer
 import com.android.systemui.res.R
 import com.android.systemui.scene.shared.flag.SceneContainerFlag
 import com.android.systemui.statusbar.chips.mediaprojection.domain.model.MediaProjectionStopDialogModel
@@ -224,6 +225,8 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                         batteryView.isVisible = isVisible
                     }
                 }
+
+                launch { LivePillStatusBarSpacer(view).keepClear(viewModel.livePillFootprint) }
 
                 launch {
                     viewModel.isNotificationIconContainerVisible.collect {
