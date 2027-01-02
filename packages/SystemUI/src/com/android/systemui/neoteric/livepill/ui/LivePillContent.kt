@@ -231,6 +231,7 @@ fun LivePillCompact(
     StraddlingRow(
         metrics = metrics,
         maxWidth = maxLength,
+        centerMedia = activity.media != null && !showTitle,
         onMeasured = onMeasured,
         modifier = modifier,
         leading = {
@@ -339,6 +340,7 @@ private fun StraddlingColumn(
 private fun StraddlingRow(
     metrics: LivePillMetrics,
     maxWidth: Int,
+    centerMedia: Boolean,
     onMeasured: (CompactRowSize) -> Unit,
     leading: @Composable () -> Unit,
     trailing: @Composable () -> Unit,
@@ -361,6 +363,7 @@ private fun StraddlingRow(
                 leadingItem.width,
                 trailingItem.width,
                 layoutDirection == LayoutDirection.Rtl,
+                centerMedia,
             )
         layout(row.width, height) {
             onMeasured(row)

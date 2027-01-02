@@ -207,6 +207,20 @@ class LivePillMetricsTest {
     }
 
     @Test
+    fun compactMedia_centersUnequalEmblemsWithoutChangingWidth() {
+        val camera = Rect(595f, 50f, 666f, 121f)
+        val metrics = measureLivePill(1260, 2800, 162, 3f, false, LivePillEdge.Top, camera)
+        for (rtl in listOf(false, true)) {
+            val row = metrics.compactRowSize(102, 84, rtl, centerMedia = true)
+            val bounds = metrics.restingBounds(row.width.toFloat(), row.shift)
+            assertEquals(camera.center.x, bounds.center.x, 0f)
+            assertEquals(102 + metrics.compactGap + 84, row.width)
+            assertEquals(81f, bounds.center.y, 0f)
+            assertEquals(102f, bounds.height, 0f)
+        }
+    }
+
+    @Test
     fun compactStatus_growsOnlyOnTheLabelSideOfTheCamera() {
         val camera = Rect(168f, 5f, 192f, 29f)
         val metrics = measureLivePill(360, 800, 32, 1f, false, LivePillEdge.Top, camera)

@@ -172,13 +172,18 @@ data class LivePillMetrics(
     val compactGap: Int
         get() = if (cutoutWidth > 0) cutoutWidth else (6 * density).roundToInt()
 
-    fun compactRowSize(start: Int, end: Int, rtl: Boolean): CompactRowSize {
-        // Keep the camera centered along a vertical bar. In portrait only reserve the space
-        // each side needs, keeping the gap over the camera even for a long label.
+    fun compactRowSize(
+        start: Int,
+        end: Int,
+        rtl: Boolean,
+        centerMedia: Boolean = false,
+    ): CompactRowSize {
         if (vertical && cutoutWidth > 0) {
             return CompactRowSize(2 * maxOf(start, end) + compactGap, 0f)
         }
-        val shift = if (cutoutWidth > 0) (end - start) / 2f else 0f
+        // Artwork and waveform travel with the capsule ends. Keep their combined width
+        // centered on the lens, but let a label grow on just its own side of the gap.
+        val shift = if (cutoutWidth > 0 && !centerMedia) (end - start) / 2f else 0f
         return CompactRowSize(start + compactGap + end, if (rtl) -shift else shift)
     }
 
