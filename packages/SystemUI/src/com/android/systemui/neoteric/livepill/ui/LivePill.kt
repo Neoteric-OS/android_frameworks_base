@@ -323,7 +323,7 @@ private fun LivePillEffects(
                     when {
                         motion.isExpanded -> {
                             val card = metrics.expandedBounds(motion.openHeight)
-                            val iconBottom = (metrics.statusBarHeight + iconHeightPx) / 2f
+                            val iconBottom = metrics.statusBarContentCenterY + iconHeightPx / 2f
                             metrics
                                 .beam(card, metrics.expandedRadius)
                                 ?.boundsThrough(iconBottom)

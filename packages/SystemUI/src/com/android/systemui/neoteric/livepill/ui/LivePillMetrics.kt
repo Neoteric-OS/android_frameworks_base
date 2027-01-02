@@ -113,6 +113,7 @@ data class LivePillMetrics(
     val windowWidth: Int,
     val windowHeight: Int,
     val statusBarHeight: Int,
+    val statusBarContentCenterY: Float,
     val center: Float,
     val inset: Float,
     val rowHeight: Float,
@@ -260,6 +261,7 @@ fun measureLivePill(
     isRtl: Boolean,
     edge: LivePillEdge,
     cutout: Rect?,
+    statusBarPaddingTop: Int = 0,
 ): LivePillMetrics {
     fun dp(value: Int) = value * density
     val vertical = edge != LivePillEdge.Top
@@ -287,11 +289,17 @@ fun measureLivePill(
         } else {
             (statusBarHeight - dp(4)).coerceIn(dp(22), dp(34))
         }
+    // The status bar centers its icons in the space below the top padding.
+    val paddingTop = if (vertical) 0 else statusBarPaddingTop
+    val statusBarContentCenterY = (statusBarHeight + paddingTop) / 2f
     val inset =
         if (vertical && cameraDepth != null) {
             (cameraEnd - (cameraDepth + rowHeight) / 2f).coerceAtLeast(0f)
         } else {
-            ((statusBarHeight - rowHeight) / 2f).coerceAtLeast(0f)
+            // Keep the capsule in the bar and avoid exposing a previously covered cutout.
+            val slack = (statusBarHeight - rowHeight).coerceAtLeast(0f)
+            val maxInset = cutout?.top?.coerceIn(slack / 2f, slack) ?: slack
+            (statusBarContentCenterY - rowHeight / 2f).coerceIn(0f, maxInset)
         }
     val minContentWidth = dp(96)
     val centerInset = (margin + minContentWidth / 2f).coerceAtMost(span / 2f)
@@ -332,6 +340,7 @@ fun measureLivePill(
         windowWidth = width,
         windowHeight = height,
         statusBarHeight = statusBarHeight,
+        statusBarContentCenterY = statusBarContentCenterY,
         center = center,
         inset = inset,
         rowHeight = rowHeight,

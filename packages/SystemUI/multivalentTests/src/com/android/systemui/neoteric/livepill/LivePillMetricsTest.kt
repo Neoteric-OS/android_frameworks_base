@@ -16,6 +16,38 @@ import org.junit.Test
 
 class LivePillMetricsTest {
     @Test
+    fun portrait_topPaddingAlignsCapsuleWithIconsWithoutResizing() {
+        val camera = Rect(518f, 47f, 562f, 91f)
+        val metrics = measureLivePill(1080, 2392, 126, 2.625f, false, LivePillEdge.Top, camera, 12)
+        val row = metrics.compactRowSize(89, 74, rtl = false, centerMedia = true)
+        val bounds = metrics.restingBounds(row.width.toFloat(), row.shift)
+        assertEquals(69f, metrics.statusBarContentCenterY, 0f)
+        assertEquals(camera.center, bounds.center)
+        assertEquals(89.25f, bounds.height, 0f)
+        assertEquals(228f, bounds.width, 0f)
+        assertEquals(147f, metrics.expandedInset, 0f)
+    }
+
+    @Test
+    fun portrait_largePaddingKeepsCapsuleInBarAndCutoutCovered() {
+        for (top in listOf(3f, 8f)) {
+            val camera = Rect(172f, top, 188f, top + 16f)
+            val metrics = measureLivePill(360, 800, 32, 1f, false, LivePillEdge.Top, camera, 12)
+            val bounds = metrics.restingBounds(120f)
+            assertTrue(bounds.top <= camera.top && bounds.bottom >= camera.bottom)
+            assertTrue(bounds.top >= 0f && bounds.bottom <= metrics.statusBarHeight)
+        }
+    }
+
+    @Test
+    fun landscape_ignoresStatusBarTopPadding() {
+        val camera = Rect(6f, 146f, 30f, 170f)
+        val metrics = measureLivePill(800, 360, 24, 1f, false, LivePillEdge.Left, camera)
+        val padded = measureLivePill(800, 360, 24, 1f, false, LivePillEdge.Left, camera, 12)
+        assertEquals(metrics, padded)
+    }
+
+    @Test
     fun portrait_cardClearsCutoutAndStatusBar() {
         val camera = Rect(168f, 5f, 192f, 29f)
         val metrics = measureLivePill(360, 800, 32, 1f, false, LivePillEdge.Top, camera)

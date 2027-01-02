@@ -43,6 +43,7 @@ import com.android.systemui.neoteric.livepill.data.LivePillFootprint
 import com.android.systemui.neoteric.livepill.data.LivePillRepository
 import com.android.systemui.neoteric.livepill.domain.LivePillContent
 import com.android.systemui.neoteric.livepill.domain.LivePillInteractor
+import com.android.systemui.res.R
 import com.android.systemui.statusbar.policy.KeyguardStateController
 import com.android.systemui.window.domain.interactor.WindowRootViewBlurInteractor
 import javax.inject.Inject
@@ -312,6 +313,8 @@ class LivePillWindowView(
                 isRtl = layoutDirection == View.LAYOUT_DIRECTION_RTL,
                 edge = edge,
                 cutout = camera?.toComposeRect(),
+                statusBarPaddingTop =
+                    resources.getDimensionPixelSize(R.dimen.status_bar_padding_top),
             )
         val restingDepth =
             if (measured.vertical) measured.maxCompactDepth.toFloat() else measured.rowHeight
